@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { Board } from "../../src/circuit/board.ts";
+import { isPlaced, type Board } from "../../src/circuit/board.ts";
+import { Trace } from "../../src/instruments/trace.ts";
 import { layout } from "../../src/content/layout.ts";
 import type { Check } from "../../src/content/schema.ts";
 import { Simulation, type Damage, type Readings } from "../../src/emulator/simulation.ts";
@@ -20,16 +21,24 @@ type Script = {
   faults?: (now: number) => string[];
   damage?: (now: number) => Damage | undefined;
   meter?: (now: number) => Readings["meter"];
+  /** The voltage changes at a probed point during the millisecond before `now`, as times in microseconds from the start of that millisecond. */
+  wave?: (now: number) => [us: number, volts: number][];
+  values?: (now: number) => Record<string, number>;
 };
 
 function fake(script: Script) {
   let now = 0;
   const done: string[] = [];
+  const boards: Board[] = [];
+  const probed: string[] = [];
+  const trace = new Trace();
   const rig: Rig = {
     onSerial: () => {},
     onDamage: () => {},
     step: () => {
+      for (const [us, volts] of script.wave?.(now + 1) ?? []) trace.jump(now * 1e6 + us * 1000, volts);
       now++;
+      if (probed.length > 0 && trace.last > -Infinity) trace.jump(now * 1e6, trace.at(trace.last));
       for (const char of script.serial?.(now) ?? "") rig.onSerial(char.charCodeAt(0));
       const damage = script.damage?.(now);
       if (damage) rig.onDamage(damage);
@@ -38,9 +47,15 @@ function fake(script: Script) {
     send: (text) => void done.push(`${now}: send ${text}`),
     amps: (id) => script.amps?.(id, now) ?? 0,
     volts: (point) => script.volts?.(point, now),
-    readings: () => ({ leds: {}, values: {}, supply: null, faults: script.faults?.(now) ?? [], meter: script.meter?.(now) ?? null }),
+    readings: () => ({ leds: {}, values: script.values?.(now) ?? {}, supply: null, faults: script.faults?.(now) ?? [], meter: script.meter?.(now) ?? null }),
+    get nanos() { return now * 1e6; },
+    setBoard: (next) => void boards.push(next),
+    probe: (point) => {
+      probed.push(point);
+      return script.wave && trace;
+    },
   };
-  return { rig, done, time: () => now };
+  return { rig, done, boards, probed, time: () => now };
 }
 
 const FOUR = ["led red d29 d30", "led yellow d32 d33", "led green d35 d36"];
@@ -332,5 +347,173 @@ describe("the meter", () => {
   test("amps are read in milliamps as amps, whatever the probes' voltages", () => {
     expect(why(check("amps", [0.003, 0.006], "led"), { meter: meter("4.500", "mA") }, probed("amps"))).toBe("passed");
     expect(why(check("amps", [0.003, 0.006], "led"), { meter: meter("4.500", "A") }, probed("amps"))).toContain("4.500 A");
+  });
+});
+
+/** A pin that goes up every `period` microseconds and stays up for `high` of them. */
+const square = (period: number, high: number): Script["wave"] => (now) => {
+  const [from, to] = [(now - 1) * 1000, now * 1000];
+  const edges: [number, number][] = [];
+  for (let k = Math.floor(from / period) - 1; k * period < to; k++) {
+    for (const [at, volts] of [[k * period, 3.3], [k * period + high, 0]]) if (at >= from && at < to) edges.push([at - from, volts]);
+  }
+  return edges;
+};
+const PIN = ["wire yellow GP15 a25"];
+
+describe("what a pin does", () => {
+  const pulses = (hertz: number, duty: number | undefined, wave: Script["wave"]) => why([{ pulses: "GP15", hertz, duty }], { wave }, PIN);
+
+  test("the frequency may be off by 3 percent", () => {
+    expect(pulses(1000, undefined, square(1000, 500))).toBe("passed");
+    expect(pulses(1000, undefined, square(1029, 500))).toBe("passed");
+    expect(pulses(1000, undefined, square(1032, 500))).toBe("GP15 goes up 969 times a second. It should be 1000 times.");
+    expect(pulses(1000, undefined, square(972, 500))).toBe("passed");
+    expect(pulses(1000, undefined, square(969, 500))).toContain("GP15 goes up 1032 times a second");
+    expect(pulses(50, undefined, square(25_000, 500))).toBe("GP15 goes up 40.0 times a second. It should be 50 times.");
+  });
+
+  test("the time that it is high may be off by 2 percent, and is only looked at when it is asked for", () => {
+    expect(pulses(1000, 25, square(1000, 250))).toBe("passed");
+    expect(pulses(1000, 25, square(1000, 269))).toBe("passed");
+    expect(pulses(1000, 25, square(1000, 231))).toBe("passed");
+    expect(pulses(1000, 25, square(1000, 271))).toBe("GP15 is high for 27 % of the time. It should be 25 %.");
+    expect(pulses(1000, 25, square(1000, 229))).toContain("is high for 23 %");
+    expect(pulses(1000, undefined, square(1000, 900))).toBe("passed");
+  });
+
+  test("exactly 3 and exactly 2 percent are still good", () => {
+    // 103 periods in 50 ms, from 2 ms on.
+    const rises = Array.from({ length: 104 }, (_, k) => 2000 + Math.round((k * 50_000_000) / 103) / 1000);
+    const edges = [[0, 0] as [number, number], ...rises.flatMap((us): [number, number][] => [[us, 3.3], [us + 100, 0]])];
+    const wave = (now: number) => edges.filter(([us]) => Math.floor(us / 1000) === now - 1).map(([us, volts]): [number, number] => [us - (now - 1) * 1000, volts]);
+    expect(pulses(2000, undefined, wave)).toBe("passed");
+    expect(pulses(1999, undefined, wave)).toContain("GP15 goes up 2060 times a second.");
+    const quarter: Script["wave"] = (now) => (now === 1 ? [[0, 0]] : [[0, 4], [250, 0]]);
+    expect(pulses(1000, 23, quarter)).toBe("passed");
+    expect(pulses(1000, 22, quarter)).toContain("is high for 25 %");
+  });
+
+  test("what counts is the time between the levels, wherever the lower one is", () => {
+    const raised: Script["wave"] = (now) => (now === 1 ? [[0, 1]] : [[0, 3], [250, 1]]);
+    expect(pulses(1000, 25, raised)).toBe("passed");
+  });
+
+  test("a slow signal is watched for six periods, and a fast one for 100 ms", () => {
+    const watched = (hertz: number) => {
+      const rig = fake({ wave: square(1e6 / hertz, 1e5 / hertz) });
+      expect(grade([{ pulses: "GP15", hertz }], layout(PIN), rig.rig).passed).toBe(true);
+      expect(rig.probed).toEqual(["pico.19"]);
+      return rig.time();
+    };
+    expect(watched(1000)).toBe(100);
+    expect(watched(20)).toBe(300);
+    expect(watched(7)).toBe(858);
+  });
+
+  test("a pin that stands still, or goes up only once, is told so", () => {
+    expect(pulses(1000, undefined, (now) => (now === 1 ? [[0, 0]] : []))).toBe("GP15 should go up and down 1000 times a second. The check saw it go up 0 times in 100 ms.");
+    expect(pulses(1000, undefined, (now) => (now === 1 ? [[0, 0]] : now === 5 ? [[0, 3.3]] : []))).toContain("go up once in 100 ms");
+    expect(pulses(20, undefined, (now) => (now === 1 ? [[0, 0]] : now === 50 || now === 100 ? [[0, 3.3], [100, 0]] : []))).toBe("passed");
+    expect(pulses(1000, undefined, undefined)).toBe("Nothing is connected to GP15.");
+  });
+
+  test("a steady level has no pulse in it, however short", () => {
+    const steady = (wave: Script["wave"]) => why([{ steady: "GP15", for: 50 }], { wave }, PIN);
+    const start: [number, number][] = [[0, 3.3]];
+    expect(steady((now) => (now === 1 ? start : []))).toBe("passed");
+    expect(steady((now) => (now === 1 ? start : now === 20 ? [[10, 0], [12.5, 3.3]] : []))).toContain("GP15 should keep its level for 50 ms, and there was a pulse of 2.5 µs.");
+    expect(steady((now) => (now === 1 ? start : now === 20 ? [[10, 0], [510, 3.3]] : []))).toContain("a pulse of 500.0 µs.");
+    expect(steady((now) => (now === 1 ? start : now === 20 ? [[10, 0]] : now === 23 ? [[510, 3.3]] : []))).toContain("a pulse of 3.5 ms.");
+    expect(steady((now) => (now === 1 ? start : now === 20 ? [[0, 0]] : now === 21 ? [[0, 3.3]] : []))).toContain("a pulse of 1.0 ms.");
+    expect(steady((now) => (now === 1 ? start : now === 50 ? [[999, 0]] : []))).toContain("and it changed.");
+    expect(steady((now) => (now === 1 ? start : now === 51 ? [[0, 0]] : []))).toBe("passed");
+  });
+
+  /** A UART that says a text at some baud, one byte every 2 ms from 3 ms on. */
+  const says = (text: string, baud: number, isWhole = true): Script["wave"] => (now) => {
+    if (now === 1) return [[0, 3.3]];
+    const byte = text.charCodeAt((now - 4) / 2);
+    if (now % 2 || Number.isNaN(byte)) return [];
+    return [0, ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1), isWhole ? 1 : 0, 1].map((bit, i) => [(i * 1e6) / baud, bit * 3.3]);
+  };
+
+  test("the bytes on a wire are read at the speed that is asked for", () => {
+    const uart = (wave: Script["wave"]) => why([{ wait: 1 }, { uart: "GP15", baud: 19200, says: "OK", for: 30 }], { wave }, PIN);
+    expect(uart(says("say OK now", 19200))).toBe("passed");
+    expect(uart(says("KO", 19200))).toBe('The check read "KO" on GP15. It expected "OK".');
+    expect(uart(says("OK", 19200, false))).toBe("The bytes on GP15 make no sense at 19200 baud. The sender uses another speed.");
+    expect(uart((now) => (now === 1 ? [[0, 3.3]] : []))).toBe("Nothing was sent on GP15.");
+  });
+
+  test("only what is sent while the check listens counts, and a byte that is cut off at the end does not", () => {
+    const uart = (wave: Script["wave"]) => why([{ wait: 40 }, { uart: "GP15", baud: 19200, says: "OK", for: 30 }], { wave }, PIN);
+    const late = says("OK", 19200)!;
+    expect(uart((now) => (now === 1 ? [[0, 3.3]] : now > 40 ? late(now - 40) : []))).toBe("passed");
+    expect(uart((now) => (now === 1 ? [[0, 3.3]] : now === 70 ? [[800, 0]] : now > 40 ? late(now - 40) : []))).toBe("passed");
+  });
+
+  test("the peak has to stay below its limit", () => {
+    const peak = (volts: number) => why([{ peak: "GP15", below: 10, for: 5 }], { wave: (now) => (now === 1 ? [[0, 1]] : now === 3 ? [[10, volts], [20, 0]] : []) }, PIN);
+    expect(peak(9.9)).toBe("passed");
+    expect(peak(10)).toBe("The voltage at GP15 goes up to 10 V. It should stay below 10 V.");
+  });
+});
+
+describe("voltages, numbers and things that move", () => {
+  test("a voltage is the mean over 20 ms, with the ends of the range in it", () => {
+    const volts = (at: Script["volts"]) => why([{ volts: "a25", reads: [1, 2] }], { volts: at }, PIN);
+    expect(volts(() => 1)).toBe("passed");
+    expect(volts(() => 2)).toBe("passed");
+    expect(volts(() => 0.99)).toBe("a25 is at 0.99 V. It should be at 1 to 2 V.");
+    expect(volts(() => 2.01)).toContain("a25 is at 2.01 V");
+    expect(volts((_, now) => (now === 1 ? 20 : 0.5))).toBe("passed");
+    expect(volts((_, now) => (now === 1 ? 10 : 0.5))).toContain("a25 is at 0.97 V");
+    expect(volts((_, now) => (now === 20 ? 20 : 0.5))).toBe("passed");
+    expect(volts(() => undefined)).toBe("Nothing is connected to a25.");
+  });
+
+  test("the first number in the rest of a line has a range", () => {
+    const line = (text: string, want = "t*") => why([{ prints: want, between: [-5, 10] }], { serial: (now) => (now === 1 ? `${text}\n` : "") });
+    for (const good of ["t-5", "t 10 C", "t = 3.5 of 99", "t9"]) expect(line(good), good).toBe("passed");
+    expect(line("t 10.5")).toBe('The program printed "t 10.5". The number should be from -5 to 10.');
+    expect(line("t -5.1")).toContain("The number should be from -5 to 10.");
+    expect(line("t none")).toBe('The program printed "t none". The check expected a number there.');
+    expect(line("t2 7", "t2*")).toBe("passed");
+    expect(line("t20 7", "t2*")).toBe("passed");
+    expect(line("x 7")).toBe('The program printed "x 7". The check expected "t*".');
+  });
+
+  test("a servo, a buzzer and a motor each have their own room for error", () => {
+    const LINES = ["servo e40", "piezo e45", "motor e50 e51"];
+    const does = (check: Check, values: Record<string, number>) => why([check], { values: () => values }, LINES);
+    expect(does({ servo: 90 }, { servo1: 94 })).toBe("passed");
+    expect(does({ servo: 90 }, { servo1: 86 })).toBe("passed");
+    expect(does({ servo: 90 }, { servo1: 94.1 })).toBe("The servo's arm is at 94°. It should be at 90°.");
+    expect(does({ servo: 90 }, { servo1: 85.9 })).toContain("at 86°");
+    expect(does({ tone: 1000 }, { piezo1: 1030 })).toBe("passed");
+    expect(does({ tone: 1000 }, { piezo1: 970 })).toBe("passed");
+    expect(does({ tone: 1000 }, { piezo1: 1031 })).toBe("The buzzer sounds at 1031 Hz. It should be 1000 Hz.");
+    expect(does({ tone: 1000 }, { piezo1: 0 })).toBe("The buzzer is silent. It should sound at 1000 Hz.");
+    expect(does({ tone: 1000 }, { piezo1: 1 })).toBe("The buzzer sounds at 1 Hz. It should be 1000 Hz.");
+    expect(does({ motor: [10, 20] }, { motor1: 10 })).toBe("passed");
+    expect(does({ motor: [10, 20] }, { motor1: -20 })).toBe("passed");
+    expect(does({ motor: [10, 20] }, { motor1: 9 })).toBe("The motor turns 9 times a second. It should be 10 to 20 times.");
+    expect(does({ motor: [10, 20] }, { motor1: 21 })).toContain("turns 21 times");
+    expect(does({ motor: [10, 20] }, {})).toBe("The motor stands still.");
+    expect(why([{ servo: 90 }], {}, [])).toBe("There is no servo on the bench. Add one.");
+  });
+
+  test("a check can touch a sensor, turn the knob and lean the accelerometer", () => {
+    const rig = fake({});
+    const board = layout(["ldr e40 e42", "pot e45", "accelerometer a50"]);
+    expect(grade([{ press: "ldr" }, { wait: 2 }, { release: "ldr" }, { turn: 0.25 }, { tilt: [5, -5] }, { quiet: 1 }], board, rig.rig)).toEqual({ passed: true, reason: "" });
+    expect(rig.done).toEqual(["0: press ldr1", "2: release ldr1"]);
+    expect(rig.boards).toHaveLength(2);
+    expect(rig.boards[0].parts.find(({ kind }) => kind === "pot")).toMatchObject({ set: 0.25 });
+    // The second change keeps the first one.
+    expect(rig.boards[1].parts.filter(isPlaced).slice(2)).toMatchObject([{ kind: "pot", set: 0.25 }, { kind: "accelerometer", tilt: [5, -5] }]);
+    expect(why([{ press: "thermometer" }], {})).toBe("There is no temperature sensor on the bench. Add one.");
+    expect(why([{ turn: 1 }], {})).toBe("There is no potentiometer on the bench. Add one.");
   });
 });

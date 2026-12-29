@@ -1,8 +1,11 @@
 // What a module of the course looks like in content/*.yaml, and the check that a file is one.
-import { BoardError, LED_COLORS, METER_MODES, type Board, type LedColor, type MeterMode } from "../circuit/board.ts";
+import { BoardError, LED_COLORS, MAX_TILT, METER_MODES, type Board, type LedColor, type MeterMode } from "../circuit/board.ts";
 import { layout } from "./layout.ts";
 
 type Range = [number, number];
+/** What a finger can press, cover, warm or tap. */
+export const TOUCHED = ["button", "ldr", "ntc", "thermometer", "accelerometer"] as const;
+export type Touched = (typeof TOUCHED)[number];
 
 /**
  * One thing that a check does to the bench, or expects of it. They happen in order, from the moment the Pico starts.
@@ -10,16 +13,34 @@ type Range = [number, number];
  */
 export type Check =
   | { wait: number }
-  | { press: "button" }
-  | { release: "button" }
+  | { press: Touched }
+  | { release: Touched }
+  /** Turn the knob: 0 is at its left end, 1 at its right. */
+  | { turn: number }
+  /** Lean the accelerometer to the right and towards the learner, in degrees. */
+  | { tilt: Range }
   | { send: string }
   | { lit: LedColor; mA?: Range; for?: number }
   | { dark: LedColor; for?: number }
   | { pattern: string[]; times: number }
   | { flashes: LedColor; times: number; ms: number }
-  | { prints: string }
+  /** The next line on the console. A final "*" stands for any rest, and `between` is where the first number in that rest has to be. */
+  | { prints: string; between?: Range }
   | { quiet: number }
-  | { meter: MeterMode; across: "resistor" | "led"; reads: Range };
+  | { meter: MeterMode; across: "resistor" | "led"; reads: Range }
+  /** What a pin does on its wire: how often it goes up each second, and for how much of the time it is high, in percent. */
+  | { pulses: string; hertz: number; duty?: number }
+  /** A point that must not change its level at all, not even for a microsecond. */
+  | { steady: string; for: number }
+  /** What an analyzer reads on a wire within some ms. */
+  | { uart: string; baud: number; says: string; for: number }
+  | { volts: string; reads: Range }
+  /** The highest voltage at a point within some ms. */
+  | { peak: string; below: number; for: number }
+  /** Degrees, hertz, and turns a second. */
+  | { servo: number }
+  | { tone: number }
+  | { motor: Range };
 
 export type Challenge = {
   id: string;
@@ -35,7 +56,7 @@ export type Challenge = {
 export type Step = { id: string; title: string; lesson: string; challenges: Challenge[] };
 export type Module = { number: number; phase: number; title: string; summary: string; steps: Step[] };
 
-export const PHASES = ["First light", "C for embedded"];
+export const PHASES = ["First light", "C for embedded", "Talking to the metal", "Buses", "Finding faults"];
 
 export const STEPS = { min: 3, max: 6 };
 export const CHALLENGES = { min: 1, max: 3 };
@@ -51,25 +72,37 @@ export function readState(text: string): { lit: LedColor[]; ms: number } | null 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const isCount = (value: unknown) => Number.isInteger(value) && (value as number) > 0;
 const isColor = (value: unknown) => LED_COLORS.includes(value as LedColor);
+const isTouched = (value: unknown) => TOUCHED.includes(value as Touched);
+const isWithin = (low: number, high: number) => (value: unknown) => typeof value === "number" && value >= low && value <= high;
 const isRange = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite) && value[0] < value[1];
 const isMissingOr = (test: (value: unknown) => boolean) => (value: unknown) => value === undefined || test(value);
 
 /** Each kind of check by the key that names it, with a test for every key that it may have. */
 const KINDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   wait: { wait: isCount },
-  press: { press: (v) => v === "button" },
-  release: { release: (v) => v === "button" },
+  press: { press: isTouched },
+  release: { release: isTouched },
+  turn: { turn: isWithin(0, 1) },
+  tilt: { tilt: (v) => Array.isArray(v) && v.length === 2 && v.every(isWithin(-MAX_TILT, MAX_TILT)) },
   send: { send: (v) => typeof v === "string" && v !== "" },
   lit: { lit: isColor, mA: isMissingOr(isRange), for: isMissingOr(isCount) },
   dark: { dark: isColor, for: isMissingOr(isCount) },
   pattern: { pattern: (v) => Array.isArray(v) && v.length > 1 && v.every((state) => typeof state === "string" && readState(state) !== null), times: isCount },
   flashes: { flashes: isColor, times: isCount, ms: isCount },
-  prints: { prints: isText },
+  prints: { prints: isText, between: isMissingOr(isRange) },
   quiet: { quiet: isCount },
   meter: { meter: (v) => v !== "off" && METER_MODES.includes(v as MeterMode), across: (v) => v === "resistor" || v === "led", reads: isRange },
+  pulses: { pulses: isText, hertz: isCount, duty: isMissingOr(isWithin(1, 99)) },
+  steady: { steady: isText, for: isCount },
+  uart: { uart: isText, baud: isCount, says: isText, for: isCount },
+  volts: { volts: isText, reads: isRange },
+  peak: { peak: isText, below: isCount, for: isCount },
+  servo: { servo: isWithin(0, 180) },
+  tone: { tone: isCount },
+  motor: { motor: isRange },
 };
 /** The checks that only do something. A challenge needs at least one that expects something. */
-const ACTIONS = ["wait", "press", "release", "send"];
+const ACTIONS = ["wait", "press", "release", "send", "turn", "tilt"];
 
 const kindOf = (check: object) => Object.keys(KINDS).find((kind) => kind in check);
 

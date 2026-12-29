@@ -6,9 +6,10 @@ import { readModule, readState } from "../../src/content/schema.ts";
 
 const course = () => readdirSync("content").sort().map((file) => readModule(parse(readFileSync(`content/${file}`, "utf8"))));
 
-test("Phases 1 and 2 are nine modules, in order, and no two steps share an id", () => {
+test("Phases 1 to 5 are 21 modules, in order, and no two steps share an id", () => {
   const modules = course();
-  expect(modules.map((m) => [m.number, m.phase])).toEqual([[1, 1], [2, 1], [3, 1], [4, 1], [5, 2], [6, 2], [7, 2], [8, 2], [9, 2]]);
+  expect(modules.map((m) => m.number)).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
+  expect(modules.map((m) => m.phase).join("")).toBe("111122222333334444555");
   const ids = modules.flatMap((m) => m.steps.map((s) => s.id));
   expect(new Set(ids).size).toBe(ids.length);
 });
@@ -43,8 +44,8 @@ test("a module needs its names, a known phase, and objects where objects go", ()
   expect(read((m) => (m.number = 0))).toThrow("needs a number");
   expect(read((m) => (m.number = 1.5))).toThrow("needs a number");
   expect(read((m) => (m.phase = 0))).toThrow("is in no known phase");
-  expect(read((m) => (m.phase = 2))).not.toThrow();
-  expect(read((m) => (m.phase = 3))).toThrow("is in no known phase");
+  expect(read((m) => (m.phase = 5))).not.toThrow();
+  expect(read((m) => (m.phase = 6))).toThrow("is in no known phase");
   expect(read((m) => (m.title = " "))).toThrow("needs title");
   expect(read((m) => (m.steps[0].lesson = ""))).toThrow("module 1: needs lesson");
   expect(() => readModule(null)).toThrow("is not an object");
@@ -64,12 +65,14 @@ test("a challenge needs a task, hints, a bench that can be built, code on both s
   expect(broken((c) => Object.assign(c, { code: "int x;", solution: { bench: [], code: "int y;" } }))).not.toThrow();
   expect(broken((c) => (c.check = "lit"))).toThrow("needs a check");
   expect(broken((c) => (c.check = []))).toThrow("expects nothing");
-  expect(broken((c) => (c.check = [{ wait: 5 }, { press: "button" }, { release: "button" }, { send: "a" }]))).toThrow("expects nothing");
+  expect(broken((c) => (c.check = [{ wait: 5 }, { press: "button" }, { release: "ldr" }, { send: "a" }, { turn: 0.5 }, { tilt: [0, 1] }]))).toThrow("expects nothing");
 });
 
 test.each([
   { wait: 1 }, { lit: "red", mA: [1, 2], for: 3 }, { dark: "blue", for: 1 }, { pattern: ["red 1", "off 2"], times: 1 }, { flashes: "green", times: 1, ms: 1 },
-  { prints: "x" }, { quiet: 1 }, { meter: "volts", across: "resistor", reads: [0, 1] }, { meter: "amps", across: "led", reads: [-1, 0] },
+  { prints: "x" }, { prints: "x*", between: [0, 1] }, { quiet: 1 }, { press: "button" }, { press: "ldr" }, { release: "ntc" }, { press: "thermometer" }, { press: "accelerometer" },
+  { turn: 0 }, { turn: 1 }, { tilt: [-15, 15] }, { pulses: "GP1", hertz: 1 }, { pulses: "GP1", hertz: 1, duty: 1 }, { pulses: "GP1", hertz: 1, duty: 99 }, { steady: "GP1", for: 1 },
+  { uart: "GP4", baud: 1, says: "A", for: 1 }, { volts: "a5", reads: [0, 1] }, { peak: "a5", below: 1, for: 1 }, { servo: 0 }, { servo: 180 }, { tone: 1 }, { motor: [0, 1] }, { meter: "volts", across: "resistor", reads: [0, 1] }, { meter: "amps", across: "led", reads: [-1, 0] },
 ])("the check %j is one", (check) => {
   expect(read((_, c) => (c.check = [check, { quiet: 1 }]))).not.toThrow();
 });
@@ -79,6 +82,9 @@ test.each([
   { lit: "pink" }, { lit: "red", mA: [2, 2] }, { lit: "red", mA: [1] }, { lit: "red", mA: [1, 2, 3] }, { lit: "red", mA: "12" }, { lit: "red", mA: [1, "2"] }, { lit: "red", for: 0 }, { lit: "red", extra: 1 },
   { dark: "pink" }, { pattern: ["red 1"], times: 1 }, { pattern: ["red 1", "pink 1"], times: 1 }, { pattern: ["red 1", 2], times: 1 }, { pattern: "red 1", times: 1 }, { pattern: ["red 1", "off 1"] },
   { flashes: "red", times: 1 }, { prints: "  " }, { quiet: -1 }, { meter: "off", across: "led", reads: [0, 1] }, { meter: "watts", across: "led", reads: [0, 1] },
+  { press: "pot" }, { turn: -0.1 }, { turn: 1.1 }, { turn: "0" }, { tilt: [0, 15.1] }, { tilt: [-15.1, 0] }, { tilt: [0] }, { tilt: [0, 0, 0] }, { tilt: 3 }, { prints: "x", between: [1, 1] },
+  { pulses: "GP1" }, { pulses: "", hertz: 1 }, { pulses: "GP1", hertz: 0 }, { pulses: "GP1", hertz: 1, duty: 0.9 }, { pulses: "GP1", hertz: 1, duty: 99.1 }, { steady: "GP1" }, { uart: "GP4", baud: 9600, for: 1 },
+  { uart: "GP4", says: "A", for: 1 }, { volts: "a5" }, { peak: "a5", for: 1 }, { peak: "a5", below: 1 }, { servo: -1 }, { servo: 181 }, { tone: 0 }, { motor: 4 },
   { meter: "volts", across: "button", reads: [0, 1] }, { meter: "volts", across: "led" },
 ])("%j is not a check", (check) => {
   expect(read((_, c) => (c.check = [check, { quiet: 1 }]))).toThrow("makes no sense");
@@ -100,7 +106,28 @@ test("the lines of a bench add parts, wires and the meter to a Pico", () => {
   expect(board).toMatchObject({ meter: "volts", leads: { "meter.red": "a25", "meter.black": "led1.1" } });
 });
 
+test("a bench line can add every kind of part, and an instrument's leads", () => {
+  const board = layout([
+    "pot e40", "npn e47 2", "servo e50", "diode 1N4007 a25 a29", "ceramic 1e-7 b25 b26", "electrolytic 1e-4 c25 c26", "ldr a50 a52", "motor a55 a56", "thermometer a60",
+    "probe scope.1 GP15", "probe logic.7 pot1.2", "supply 3.6 0.5 a30 GND",
+  ]);
+  expect(board.parts.slice(1).map(({ id, at }) => [id, at])).toEqual([
+    ["pot1", ["e40", "e41", "e42"]], ["q1", ["e47", "e46", "e45"]], ["servo1", ["e50", "e51", "e52"]], ["d1", ["a25", "a29"]], ["c1", ["b25", "b26"]], ["c2", ["c25", "c26"]],
+    ["ldr1", ["a50", "a52"]], ["motor1", ["a55", "a56"]], ["temp1", ["a60", "a61", "a62", "a63"]],
+  ]);
+  expect(board.parts[1]).toMatchObject({ set: 0.5 });
+  expect(board.parts[4]).toMatchObject({ model: "1N4007" });
+  expect(board.parts[5]).toMatchObject({ farads: 1e-7 });
+  expect(board.parts[6]).toMatchObject({ farads: 1e-4 });
+  expect(board.leads).toEqual({ "scope.1": "pico.19", "logic.7": "pot1.1", "supply.plus": "a30", "supply.minus": "pico.2" });
+  expect(board.supply).toEqual({ volts: 3.6, amps: 0.5, on: true });
+  expect(layout(["supply 0 0 a30 a31"]).supply).toMatchObject({ volts: 0, amps: 0 });
+  expect(layout(["supply 30 3 a30 a31"]).supply).toMatchObject({ volts: 30, amps: 3 });
+});
+
 test.each([
+  "probe scope.3 a30", "probe scope.1", "probe scope.1 a30 a31", "supply 5 1 a30", "supply 5 1 a30 a31 a32", "supply -1 1 a30 a31", "supply 31 1 a30 a31", "supply 5 -1 a30 a31", "supply 5 4 a30 a31", "supply x 1 a30 a31", "supply 5 x a30 a31",
+  "npn e40 4", "npn e40 1 2", "npn e47 2 2", "button e40 1", "npn", "diode 1N4007 a25", "diode 1N1 a25 a29", "ceramic 2e-7 a25 a26",
   "capacitor 1 a30 a32", "pico c1", "resistor 331 e25 e29", "resistor 330 e25", "resistor 330 e25 e29 e31", "led red d29", "wire pink a1 a5", "wire red a25", "wire red a25 a30 a35",
   "meter watts a25 a30", "meter volts a25", "meter volts a25 a30 a35", "button e40 e42", "button a63", "",
 ])("%j is not a line of a bench", (line) => {

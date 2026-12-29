@@ -1,13 +1,15 @@
 // The bench as a page shows it: the Bench page has it to itself, and a step of the course puts its lesson beside it.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Play, RotateCcw, Square } from "lucide-react";
+import { Bug, Check, Play, RotateCcw, Square } from "lucide-react";
 import type { BenchScene } from "../bench/scene.ts";
 import { HOLES, isPlaced, readBoard, remove, replacePart, turnPart, BoardError, describe, type Board, type Lead, type Part } from "../circuit/board.ts";
 import { buzz } from "../bench/click.ts";
 import { CodeEditor } from "./CodeEditor";
+import { DebugPanel, type Stopped } from "./DebugPanel";
 import { Connections } from "./Connections";
 import { LOGIC_START, LogicPanel, Meter, SCOPE_START, ScopePanel, SupplyPanel } from "./Instruments";
 import { drawScope } from "./screens.ts";
+import type { View, Watch } from "../debugger/debugger.ts";
 import { deadPin } from "../emulator/damage.ts";
 import type { Readings } from "../emulator/simulation.ts";
 import type { LogicFrame } from "../instruments/logic.ts";
@@ -94,9 +96,16 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
   const [pixels, setPixels] = useState<Record<string, number>>({});
   const [goTo, setGoTo] = useState<{ line: number; column: number } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [breakpoints, setBreakpoints] = useState<number[]>([]);
+  /** The text that runs under the debugger, or that a hard fault ended. Null while there is nothing for a debugger to say. */
+  const [debugged, setDebugged] = useState<string | null>(null);
+  const [stopped, setStopped] = useState<Stopped | null>(null);
+  const [view, setView] = useState<View>({ frame: null, memory: 0x20000000, peripheral: null });
+  const [watch, setWatch] = useState<Watch | null>(null);
+  const built = useRef("");
   /** The newest board and callbacks, for the worker's messages. */
-  const latest = useRef({ benchId, board, onBoard, task });
-  latest.current = { benchId, board, onBoard, task };
+  const latest = useRef({ benchId, board, code, onBoard, task });
+  latest.current = { benchId, board, code, onBoard, task };
 
   const send = useCallback((request: Request) => worker.current?.postMessage(request), []);
   const change = useCallback((next: Board) => {
@@ -125,6 +134,8 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
         case "progress": return setProgress(data);
         case "phase":
           setSpeed(1);
+          if (data.phase === "stopped") setDebugged(null);
+          if (data.phase !== "halted") setStopped(null);
           return setPhase(data.phase);
         case "built": return setDiagnostics(data.diagnostics);
         case "graded":
@@ -132,6 +143,11 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
           if (data.id !== latest.current.benchId) return;
           setResult(data.result);
           return latest.current.task?.onGraded(data.result);
+        // They are lines of the text that was built, which the learner may have changed since.
+        case "breakpoints": return latest.current.code === built.current ? setBreakpoints(data.lines) : undefined;
+        case "halted":
+          setDebugged(built.current);
+          return setStopped(data);
         case "failed": return setFailure(data.text);
         case "serial": return setSerial((before) => (before + data.text.replaceAll("\r\n", "\n")).slice(-CONSOLE_LIMIT));
         case "speed": return setSpeed(data.speed);
@@ -165,6 +181,8 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
       setPixels({});
       setPressed(new Set());
       setSelected(null);
+      setBreakpoints([]);
+      setWatch(null);
     }
     send({ type: "board", board, fresh });
     scene.current?.setBoard(board);
@@ -202,10 +220,24 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
     setDiagnostics([]);
     setResult(null);
   };
-  const run = () => {
+  const run = (debug: boolean) => {
     clear();
-    send({ type: "run", code: code!, language });
+    built.current = code!;
+    setDebugged(debug ? code! : null);
+    setWatch(null);
+    send({ type: "run", code: code!, language, debug, breakpoints });
   };
+  const isOld = debugged !== null && debugged !== code;
+  const breakAt = (lines: number[]) => {
+    setBreakpoints(lines);
+    // The lines of a text that was changed are not those of the program that runs.
+    if (!isOld) send({ type: "breakpoints", lines });
+  };
+  const look = (next: View) => {
+    setView(next);
+    send({ type: "view", view: next });
+  };
+  const standsAt = !stopped || isOld ? null : stopped.halt.frames[stopped.halt.frame].line;
   const check = () => {
     clear();
     send({ type: "check", id: benchId, board, code, language, checks: task!.checks });
@@ -254,12 +286,13 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
           )}
           {code !== undefined && (
             <>
-              <button className={task ? "btn btn-sm" : "btn btn-primary btn-sm"} onClick={run} disabled={busy}>
+              <button className={task ? "btn btn-sm" : "btn btn-primary btn-sm"} onClick={() => run(false)} disabled={busy}>
                 <Play className="icon" aria-hidden="true" />
                 {download && !task ? `${download}run` : "Run"}
               </button>
+              <button className="btn btn-sm" onClick={() => run(true)} disabled={busy} title="Builds the program without optimization, and stops at breakpoints"><Bug className="icon" aria-hidden="true" />Debug</button>
               <button className="btn btn-sm" onClick={() => send({ type: "stop" })} disabled={phase === "stopped"}><Square className="icon" aria-hidden="true" />Stop</button>
-              <button className="btn btn-sm" onClick={() => { setSerial(""); send({ type: "reset" }); }} disabled={phase !== "running"}><RotateCcw className="icon" aria-hidden="true" />Reset</button>
+              <button className="btn btn-sm" onClick={() => { setSerial(""); send({ type: "reset" }); }} disabled={phase !== "running" && phase !== "halted"}><RotateCcw className="icon" aria-hidden="true" />Reset</button>
             </>
           )}
           {actions}
@@ -280,12 +313,20 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
           {phase === "stopped" && code !== undefined && (errors > 0 ? `The program has ${errors} ${errors === 1 ? "error" : "errors"}.` : "Stopped.")}
           {phase === "downloading" && "Downloading the compiler."}
           {phase === "compiling" && "Compiling."}
+          {phase === "halted" && "Halted by the debugger."}
           {phase === "running" && (speed < 0.95 ? `Running at ${Math.round(speed * 100)} % of real speed. This computer cannot keep up.` : "Running in real time.")}
         </p>
         {failure && <p className="bench-problem" role="alert">{failure}</p>}
         {code !== undefined && (
           <>
-            <CodeEditor key={benchId} code={code} diagnostics={diagnostics} goTo={goTo} onChange={(text) => { setResult(null); onCode(text); }} />
+            <CodeEditor key={benchId} code={code} breakpoints={breakpoints} here={standsAt} onBreakpoints={breakAt} diagnostics={diagnostics} goTo={goTo} onChange={(text) => { setResult(null); onCode(text); }} />
+            {debugged !== null && (phase === "running" || phase === "halted") && (
+              <DebugPanel
+                stopped={stopped} isRunning={phase === "running" && !stopped} source={debugged} isOld={isOld} breakpoints={breakpoints} watch={watch} view={view}
+                onView={look} onGo={(how) => send({ type: "go", how })} onPause={() => send({ type: "pause" })}
+                onWatch={(next) => { setWatch(next); send({ type: "watch", watch: next }); }} onBreakpoints={breakAt} onLine={(line) => setGoTo({ line, column: 1 })}
+              />
+            )}
             {diagnostics.length > 0 && (
               <ul className="diags bench-diags" aria-label="Compiler messages">
                 {diagnostics.map((d, i) => (

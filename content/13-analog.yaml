@@ -1,0 +1,387 @@
+number: 13
+phase: 3
+title: Analog
+summary: The ADC, voltage dividers, noise and averaging, and turning readings into units.
+steps:
+  - id: read-a-voltage
+    title: Read a voltage
+    lesson: |
+      A digital input knows only high and low. An **ADC**, an analog-to-digital converter, measures how high a voltage is and gives you a number.
+
+      This chip's ADC has **12 bits**, so the number goes from 0 to 4095. 0 stands for 0 V, and 4096 steps cover 3.3 V. One step is about 0.8 mV.
+
+      Three pins of the Pico can do it: **GP26**, **GP27** and **GP28**, which are inputs 0, 1 and 2 of the ADC.
+
+      ```c
+      #include "hardware/adc.h"
+
+      adc_init();
+      adc_gpio_init(26);
+      adc_select_input(0);
+      uint16_t raw = adc_read();
+      uint32_t mv = raw * 3300 / 4096;
+      ```
+
+      `raw * 3300` can be 13 million, which fits in 32 bits. Multiply first, divide after, and work in **millivolts**: whole numbers are quick, and nothing is lost behind a decimal point.
+
+      A **potentiometer** has a resistor of 10 kΩ and a contact that slides along it, the **wiper**. With its ends at 3.3 V and GND, the wiper gives any voltage in between. You turn its knob in the list below the bench, or in the 3D view.
+    challenges:
+      - id: millivolts
+        task: |
+          Each time an `r` arrives, read the voltage of the potentiometer on GP26 and print it in **millivolts**.
+        bench: &pot
+          - pot e40
+          - wire black GND a40
+          - wire yellow GP26 a41
+          - wire red 3V3 a42
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+
+          int main(void) {
+              stdio_init_all();
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+
+              while (true) {
+                  if (getchar() == 'r') {
+                      printf("%d\n", adc_read());
+                  }
+              }
+          }
+        solution:
+          bench: *pot
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+
+            int main(void) {
+                stdio_init_all();
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+
+                while (true) {
+                    if (getchar() == 'r') {
+                        printf("%d\n", adc_read() * 3300 / 4096);
+                    }
+                }
+            }
+        hints:
+          - The program prints the raw number. 4096 of its steps are 3300 mV.
+          - "printf(\"%d\\n\", adc_read() * 3300 / 4096);"
+        check:
+          - wait: 20
+          - turn: 0.25
+          - send: r
+          - prints: "*"
+            between: [815, 835]
+          - turn: 0.75
+          - send: r
+          - prints: "*"
+            between: [2465, 2485]
+          - turn: 0
+          - send: r
+          - prints: "*"
+            between: [0, 5]
+  - id: sensor-divider
+    title: A sensor in a divider
+    lesson: |
+      Many sensors are resistors that change. A **light sensor** (LDR) has about 1 kΩ in a bright room and more than 10 kΩ in the dark. The ADC measures voltage and not resistance, so you put the sensor into a **voltage divider**.
+
+      Two resistors in a row share a voltage in proportion to their resistance. With the sensor R1 to 3.3 V and a fixed resistor R2 to GND, the middle is at
+
+      `V = 3.3 V × R2 / (R1 + R2)`
+
+      With R2 = 10 kΩ that gives about 3.0 V in this room, and about 1.4 V when a finger covers the sensor. Choose R2 between the lowest and the highest resistance of the sensor, and you get a large difference.
+
+      A lamp that switches at one level flickers when the light is just there, because every reading is a little different. The cure is **hysteresis**: switch on below one level, and off only above a higher one. In between, leave it as it is.
+    challenges:
+      - id: night-light
+        task: |
+          Build a night light. The sensor is in the divider on GP26. Switch the LED on when the voltage falls **below 1700 mV**, and off when it rises **above 2300 mV**. Cover the sensor from the list to try it.
+        bench: &ldr
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - ldr e40 e42
+          - resistor 10000 d42 d46
+          - wire red 3V3 a40
+          - wire green GP26 a42
+          - wire black GND a46
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+
+              while (true) {
+                  int mv = adc_read() * 3300 / 4096;
+                  // Switch the LED on below 1700 and off above 2300.
+                  gpio_put(15, mv > 2300);
+                  sleep_ms(10);
+              }
+          }
+        solution:
+          bench: *ldr
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+
+                while (true) {
+                    int mv = adc_read() * 3300 / 4096;
+                    if (mv < 1700) {
+                        gpio_put(15, 1);
+                    } else if (mv > 2300) {
+                        gpio_put(15, 0);
+                    }
+                    sleep_ms(10);
+                }
+            }
+        hints:
+          - Less light means more resistance in the sensor, and so a lower voltage.
+          - Use an if for each of the two levels. Between them, do nothing.
+        check:
+          - wait: 50
+          - dark: red
+            for: 50
+          - press: ldr
+          - wait: 300
+          - lit: red
+            for: 50
+          - release: ldr
+          - wait: 300
+          - dark: red
+            for: 50
+  - id: average
+    title: Noise and averaging
+    lesson: |
+      Real signals are never quiet. A motor, a radio or a fast signal in the wire next to yours adds **noise**, and two readings of the same voltage differ.
+
+      Take many readings and use their mean. Noise that goes up as often as down cancels out:
+
+      ```c
+      uint32_t sum = 0;
+      for (int i = 0; i < 100; i++) {
+          sum += adc_read();
+          sleep_us(10);
+      }
+      uint32_t mean = sum / 100;
+      ```
+
+      When the noise repeats itself, take readings for a whole number of its periods. Noise of 1000 Hz has a period of 1 ms, so 100 readings with 10 microseconds between them fit well.
+
+      `adc_read` takes 2 microseconds by itself. Averaging costs time: a signal that changes quickly gets smoothed too.
+
+      The sum needs a type that can hold it. 100 × 4095 is 409500, far too much for 16 bits.
+    challenges:
+      - id: steady-reading
+        task: |
+          On this bench a 1000 Hz signal on GP15 leaks into the wire of the potentiometer through a 47 kΩ resistor. Look at row 41 with the oscilloscope if you like. Each `r` prints the voltage in mV, and it jumps about. Average over **1 ms or several**, so that each answer is within **15 mV** of the true 1650 mV.
+        bench: &noisy
+          - pot e40
+          - wire black GND a40
+          - wire yellow GP26 a41
+          - wire red 3V3 a42
+          - resistor 47000 d41 d47
+          - wire orange GP15 a47
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+          #include "hardware/pwm.h"
+
+          // The noisy neighbour. Leave it as it is.
+          static void start_noise(void) {
+              gpio_set_function(15, GPIO_FUNC_PWM);
+              pwm_set_clkdiv(7, 24);
+              pwm_set_wrap(7, 999);
+              pwm_set_gpio_level(15, 500);
+              pwm_set_enabled(7, true);
+          }
+
+          static uint32_t read_mv(void) {
+              return adc_read() * 3300 / 4096;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              start_noise();
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+
+              while (true) {
+                  if (getchar() == 'r') {
+                      printf("%u\n", (uint)read_mv());
+                  }
+              }
+          }
+        solution:
+          bench: *noisy
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+            #include "hardware/pwm.h"
+
+            // The noisy neighbour. Leave it as it is.
+            static void start_noise(void) {
+                gpio_set_function(15, GPIO_FUNC_PWM);
+                pwm_set_clkdiv(7, 24);
+                pwm_set_wrap(7, 999);
+                pwm_set_gpio_level(15, 500);
+                pwm_set_enabled(7, true);
+            }
+
+            static uint32_t read_mv(void) {
+                uint32_t sum = 0;
+                uint32_t count = 0;
+                uint32_t start = time_us_32();
+                while (time_us_32() - start < 10000) {
+                    sum += adc_read();
+                    count++;
+                }
+                return sum / count * 3300 / 4096;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                start_noise();
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+
+                while (true) {
+                    if (getchar() == 'r') {
+                        printf("%u\n", (uint)read_mv());
+                    }
+                }
+            }
+        hints:
+          - Add up many readings in read_mv and divide by how many there were.
+          - Read for 10 ms, by watching time_us_32, and count the readings. That covers ten whole periods of the noise.
+        check:
+          - wait: 20
+          - send: r
+          - prints: "*"
+            between: [1635, 1665]
+          - wait: 13
+          - send: r
+          - prints: "*"
+            between: [1635, 1665]
+          - wait: 7
+          - send: r
+          - prints: "*"
+            between: [1635, 1665]
+          - wait: 11
+          - send: r
+          - prints: "*"
+            between: [1635, 1665]
+  - id: calibrate
+    title: From a reading to a meaning
+    lesson: |
+      The ADC gives a number, and you want to know something about the world: a temperature, a weight, how full a battery is.
+
+      When the two are in proportion, two known points are enough. Measure at both, and draw a straight line through them:
+
+      `value = (reading − low) × range / (high − low)`
+
+      This is a **two-point calibration**. It also takes care of small errors in resistors and in the ADC, because you measured the points on the real circuit.
+
+      Outside the two points the line goes on, and the result may make no sense, such as −8 % or 120 %. **Clamp** it: anything below 0 becomes 0, and anything above 100 becomes 100.
+
+      The pins of the Pico stand at most 3.3 V. To measure more, halve the voltage with two equal resistors first.
+    challenges:
+      - id: battery-gauge
+        task: |
+          A lithium battery, here played by the bench supply, is on a divider of two 10 kΩ resistors, so GP26 sees half its voltage. It was measured at two points: **1500 mV on the pin at 0 %** and **2100 mV at 100 %**. Finish `percent`, and clamp the result to 0 to 100. Each `r` prints it. At the start the program tests `percent` with three fixed values and prints the results.
+        bench: &battery
+          - supply 3.6 0.5 a25 a33
+          - resistor 10000 e25 e29
+          - resistor 10000 d29 d33
+          - wire yellow GP26 a29
+          - wire black GND b33
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+
+          #define EMPTY_MV 1500
+          #define FULL_MV  2100
+
+          static int percent(int mv) {
+              return mv;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+              printf("%d %d %d\n", percent(1400), percent(1650), percent(2200));
+
+              while (true) {
+                  if (getchar() == 'r') {
+                      printf("%d\n", percent(adc_read() * 3300 / 4096));
+                  }
+              }
+          }
+        solution:
+          bench: *battery
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+
+            #define EMPTY_MV 1500
+            #define FULL_MV  2100
+
+            static int percent(int mv) {
+                int result = (mv - EMPTY_MV) * 100 / (FULL_MV - EMPTY_MV);
+                if (result < 0) {
+                    return 0;
+                }
+                if (result > 100) {
+                    return 100;
+                }
+                return result;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+                printf("%d %d %d\n", percent(1400), percent(1650), percent(2200));
+
+                while (true) {
+                    if (getchar() == 'r') {
+                        printf("%d\n", percent(adc_read() * 3300 / 4096));
+                    }
+                }
+            }
+        hints:
+          - Take away the voltage of the empty battery, multiply by 100, then divide by the difference between full and empty.
+          - Keep the result in an int, which can be negative, and test it with two ifs before you return it.
+        check:
+          - prints: 0 25 100
+          - send: r
+          - prints: "*"
+            between: [48, 51]

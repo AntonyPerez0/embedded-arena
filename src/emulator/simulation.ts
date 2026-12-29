@@ -15,7 +15,7 @@ import { Scope, type ScopeFrame, type ScopeSettings } from "../instruments/scope
 import { Trace } from "../instruments/trace.ts";
 import { Buses, type I2cChip, type SpiChip } from "./buses.ts";
 import { whatHappened } from "./damage.ts";
-import { Pico } from "./pico.ts";
+import { Pico, type Fault } from "./pico.ts";
 
 const MS = 1e6;
 /** The firmware runs in steps of this much simulated time. What a learner does takes effect between two of them. */
@@ -62,11 +62,14 @@ type Sensor = { part: Part; is: number; tmp?: Tmp102; adxl?: Adxl345 };
 export class Simulation {
   onSerial: (byte: number) => void = () => {};
   onDamage: (damage: Damage) => void = () => {};
+  /** The program did something that the chip refuses. */
+  onFault: (fault: Fault) => void = () => {};
   /** Simulated time since the bench was opened. */
   nanos = 0;
   private board: Board;
   private circuit: Circuit;
-  private pico: Pico | null = null;
+  /** The chip while a program is in it. A debugger looks into it and halts it. */
+  pico: Pico | null = null;
   private image: Uint8Array | null = null;
   /** When the running firmware was started. */
   private started = 0;
@@ -89,7 +92,8 @@ export class Simulation {
   private readonly displays = new Map<string, Ssd1306>();
   private readonly sensors = new Map<string, Sensor>();
   private chips: { i2c: I2cChip[]; spi: SpiChip[] } | null = null;
-  private readonly traces = new Map<Lead, { trace: Trace; node: number | undefined }>();
+  /** What instruments record, by lead, and what the grader does, as "probe" and the point. */
+  private readonly traces = new Map<string, { trace: Trace; node: number | undefined }>();
   private readonly scope = new Scope();
   private readonly logic = new Logic();
   private metered = { from: 0, volts: 0, squares: 0, amps: 0 };
@@ -163,7 +167,10 @@ export class Simulation {
     }
     this.sense(0);
     this.chips = null;
-    for (const lead of this.traces.keys()) if (leads[lead] === undefined) this.traces.delete(lead);
+    for (const [key, entry] of this.traces) {
+      if (key.startsWith("probe ")) entry.node = this.circuit.nodeOf(key.slice(6));
+      else if (leads[key as Lead] === undefined) this.traces.delete(key);
+    }
     for (const [lead, point] of Object.entries(leads) as [Lead, string][]) {
       if (!/^(scope\.[12]|logic\.\d)$/.test(lead)) continue;
       const node = this.circuit.nodeOf(point);
@@ -187,6 +194,7 @@ export class Simulation {
     const { pico } = this;
     if (pico) {
       pico.onSerial = (byte) => this.onSerial(byte);
+      pico.onFault = (fault) => this.onFault(fault);
       pico.onPin = (pin, _, nanos) => {
         this.flow(this.started + nanos);
         this.circuit.drive(pin, this.driveOf(pin));
@@ -253,23 +261,25 @@ export class Simulation {
     this.contacts.sort((a, b) => a.nanos - b.nanos);
   }
 
-  /** Advance the bench by one step of simulated time. */
+  /** Advance the bench by one step of simulated time, or by less when a debugger halts the program. While it is halted everything stands still. */
   step(): void {
-    const end = this.nanos + STEP;
+    if (this.pico?.halted) return;
+    const start = this.nanos;
+    const end = start + STEP;
     for (let i = 0; i < BYTES_PER_STEP && this.input.length > 0 && this.pico!.receive(this.input[0]); i++) this.input.shift();
-    while (this.contacts.length > 0 && this.contacts[0].nanos <= end) {
-      const { nanos, id, closed } = this.contacts.shift()!;
-      this.runTo(nanos);
+    while (this.contacts.length > 0 && this.contacts[0].nanos <= end && this.runTo(this.contacts[0].nanos)) {
+      const { id, closed } = this.contacts.shift()!;
       this.flow(this.nanos);
       this.circuit.contact(id, closed);
       this.switched();
     }
     this.runTo(end);
     this.flow(this.nanos);
-    this.sense(STEP / MS);
+    const passed = (this.nanos - start) / MS;
+    this.sense(passed);
     for (const [id, servo] of this.servos) {
       const volts = this.supplyOf(id, 1, 0);
-      servo.advance(volts, this.nanos / MS, STEP / MS);
+      servo.advance(volts, this.nanos / MS, passed);
       this.circuit.servo(id, servo.moving(volts, this.nanos / MS));
     }
     // The pads also change in ways that the emulator does not report, such as a new drive strength.
@@ -296,12 +306,13 @@ export class Simulation {
     for (const [id, tone] of this.tones) values[id] = Math.round(tone.hertz(this.nanos / MS));
     for (const [id, { is, adxl }] of this.sensors) if (!adxl) values[id] = Math.round(is * 10) / 10;
     const { supply, leads } = this.board;
+    const fault = this.pico?.fault;
     const [plus, minus] = [leads["supply.plus"], leads["supply.minus"]];
     const amps = circuit.solution.amps.get("supply") ?? 0;
     const across = plus && minus ? (circuit.volts(plus) ?? 0) - (circuit.volts(minus) ?? 0) : supply.volts;
     return {
       leds: Object.fromEntries(circuit.leds.map((id, i) => [id, this.eye[i]])),
-      faults: [...this.faults.keys()],
+      faults: [...this.faults.keys(), ...(fault && !fault.isEnd ? [`Hard fault. The program ${fault.why}. The chip refuses that, and the program stopped there.`] : [])],
       values,
       meter: this.meter,
       supply: supply.on ? { volts: Math.round(across * 100) / 100, amps: Math.round(amps * 1000) / 1000, limited: amps >= Math.max(0.001, supply.amps) } : null,
@@ -311,6 +322,16 @@ export class Simulation {
   /** A display's glass: `version` goes up when its picture changes. */
   screens(): { id: string; version: number; picture: () => Uint8Array | null }[] {
     return [...this.displays].map(([id, display]) => ({ id, version: this.isPowered(id, 1, 0) ? display.version : -1, picture: () => (this.isPowered(id, 1, 0) ? display.picture() : null) }));
+  }
+
+  /** Record the voltage of a point from now on. Undefined when nothing is connected to it. */
+  probe(point: string): Trace | undefined {
+    const node = this.circuit.nodeOf(point);
+    if (node === undefined) return undefined;
+    const key = `probe ${point}`;
+    if (!this.traces.has(key)) this.traces.set(key, { trace: new Trace(), node });
+    this.record(true);
+    return this.traces.get(key)!.trace;
   }
 
   lookScope(settings: ScopeSettings): ScopeFrame {
@@ -340,13 +361,14 @@ export class Simulation {
     return loose ? Math.max(-0.3, Math.min(3.6, volts + loose.ohms * HUM * hum(this.flowed, pin))) : volts;
   }
 
-  private runTo(nanos: number): void {
+  /** False when a debugger halted the program on the way. */
+  private runTo(nanos: number): boolean {
     const { pico } = this;
     if (!pico) {
       this.nanos = Math.max(this.nanos, nanos);
-      return;
+      return true;
     }
-    while (this.nanos < nanos) {
+    while (this.nanos < nanos && !pico.halted) {
       pico.runUntil((this.circuit.moving ? Math.min(nanos, this.nanos + SLICE) : nanos) - this.started);
       this.nanos = this.started + pico.nanos;
       if (this.circuit.moving) {
@@ -354,6 +376,7 @@ export class Simulation {
         this.applyVolts();
       }
     }
+    return !pico.halted;
   }
 
   /** Let the circuit work up to a moment: charges flow, motors turn, parts warm up, and the eye and the instruments take in what they see. */

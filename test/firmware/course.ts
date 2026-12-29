@@ -1,5 +1,5 @@
 // Every challenge of the course, proven: its solution, built with the shipped compiler and run on the emulated board, passes,
-// and its starting point does not.
+// and its starting point does not. The course is long, so four files prove a part of it each, at the same time.
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeAll, describe, expect, test } from "vitest";
 import { parse } from "yaml";
@@ -13,7 +13,6 @@ import { loadToolchain } from "../../src/toolchain/node.ts";
 const modules = readdirSync("content").sort().map((file) => readModule(parse(readFileSync(`content/${file}`, "utf8"))));
 
 let tc: Toolchain;
-beforeAll(() => void (tc = loadToolchain()));
 
 function attempt({ check }: Challenge, lines: string[], code: string | undefined) {
   const board = layout(lines);
@@ -26,8 +25,10 @@ function attempt({ check }: Challenge, lines: string[], code: string | undefined
   return grade(check, board, sim);
 }
 
-for (const { number, steps } of modules) {
-  describe(`module ${number}`, () => {
+/** Proves every fourth module. The parts are 0 to 3. */
+export function prove(part: number) {
+  beforeAll(() => void (tc = loadToolchain()));
+  describe.each(modules.filter((module) => module.number % 4 === part))("module $number", ({ steps }) => {
     for (const step of steps) {
       for (const challenge of step.challenges) {
         test(`${step.id}/${challenge.id}: the solution passes and the start does not`, () => {

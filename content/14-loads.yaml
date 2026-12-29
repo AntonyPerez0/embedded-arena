@@ -1,0 +1,281 @@
+number: 14
+phase: 3
+title: Driving loads
+summary: Transistors, MOSFETs, motors, flyback diodes and current limits.
+steps:
+  - id: transistor
+    title: A transistor as a switch
+    lesson: |
+      A pin of the Pico should not give more than about 12 mA, and only at 3.3 V. For anything larger the pin controls a **transistor**, and the transistor switches the load.
+
+      The 2N3904 is an **NPN** transistor with three legs:
+
+      - **emitter**: goes to GND;
+      - **base**: the control;
+      - **collector**: goes to the load, and the load goes to the supply.
+
+      A small current from base to emitter lets a current of up to about 100 times as much flow from collector to emitter. The load is then between the supply and the collector, and its way to GND is open or closed.
+
+      Between base and emitter the transistor behaves like a diode, with about 0.7 V across it. It takes as much current as it can get, so the base always needs a **resistor**. With 1 kΩ:
+
+      `I = (3.3 V − 0.7 V) / 1000 Ω = 2.6 mA`
+
+      That is safe for the pin, and enough to switch the 200 mA that this transistor can carry at most.
+    challenges:
+      - id: base-resistor
+        task: |
+          The transistor switches an LED that runs from **5 V**. GP15 is wired straight to the base, so the pin gives far too much current. Put a **1 kΩ** resistor between GP15 and the base. The program is complete.
+        bench:
+          - npn e40
+          - wire black GND a40
+          - wire yellow GP15 a41
+          - wire red VBUS a48
+          - resistor 330 e48 e52
+          - led red d52 d53
+          - wire blue b53 a42
+        code: &switch |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  gpio_put(15, 1);
+                  sleep_ms(200);
+                  gpio_put(15, 0);
+                  sleep_ms(200);
+              }
+          }
+        solution:
+          bench:
+            - npn e40
+            - wire black GND a40
+            - resistor 1000 b37 b41
+            - wire yellow GP15 a37
+            - wire red VBUS a48
+            - resistor 330 e48 e52
+            - led red d52 d53
+            - wire blue b53 a42
+          code: *switch
+        hints:
+          - Move the end of GP15's wire from row 41 to an empty row, such as 37.
+          - Then put the 1 kΩ resistor from b37 to b41, where the base is.
+        check:
+          - wait: 20
+          - pattern: ["red 200", "off 200"]
+            times: 1
+          - lit: red
+            mA: [7, 11]
+  - id: mosfet-motor
+    title: A MOSFET for a motor
+    lesson: |
+      A small motor takes 100 mA while it runs and several times that when it starts. For this a **MOSFET** is better than an NPN transistor. Its legs are:
+
+      - **gate**: the control. It needs a voltage, and hardly any current;
+      - **drain**: goes to the load;
+      - **source**: goes to GND.
+
+      When the gate is high, the way from drain to source has a very low resistance, here about 0.04 Ω, so the MOSFET stays cool.
+
+      Take a **logic-level** type, such as this IRLZ44N, which switches fully with the 3.3 V of a pin. Many others need 10 V at the gate. With 3.3 V they are only half on, and get hot.
+
+      The motor hangs between 5 V and the drain. This arrangement, with the switch on the way to GND, is called a **low-side switch**.
+
+      The Pico's own 5 V pin, VBUS, can give about 300 mA. A motor that starts wants more, so here it gets its power from the bench supply, with its current limit at 1 A.
+
+      The grounds of the Pico and of the motor's supply have to be joined. Otherwise the gate's voltage means nothing to the MOSFET.
+    challenges:
+      - id: complete-the-switch
+        task: |
+          The MOSFET is in rows 40 (gate), 41 (drain) and 42 (source). The motor's red lead has 5 V from the bench supply already. Add the **three missing wires**: GP15 to the gate, the source to GND, and the drain to the motor's black lead in row 46. The program switches the motor on.
+        bench:
+          - mosfet e40
+          - motor e45 e46
+          - diode 1N4007 d46 d45
+          - supply 5 1 a45 GND
+        code: &on |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_put(15, 1);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench:
+            - mosfet e40
+            - motor e45 e46
+            - diode 1N4007 d46 d45
+            - supply 5 1 a45 GND
+            - wire yellow GP15 a40
+            - wire black GND a42
+            - wire blue a41 a46
+          code: *on
+        hints:
+          - The current's way is supply, motor, drain, source, GND.
+          - "Wires: GP15 to a40, a42 to GND, a41 to a46."
+        check:
+          - wait: 500
+          - motor: [100, 250]
+  - id: flyback
+    title: The flyback diode
+    lesson: |
+      A motor is a coil, and so are relays and valves. A coil resists changes of its current. When you switch it off, the current wants to go on, and the coil raises its voltage until it finds a way. That can be a hundred volts or more, in a few microseconds, and it lands on your transistor.
+
+      A diode across the coil gives the current a way round. It is called a **flyback diode**. It points against the normal current, so it does nothing while the motor runs:
+
+      - its **cathode**, marked with the ring, goes to the plus side;
+      - its **anode** goes to the side of the transistor.
+
+      When the switch opens, the current runs in a circle through the diode and the coil, and dies away. The voltage goes only about 1 V above the supply.
+
+      If you put the diode in the wrong way round, it is a short across the supply as soon as the transistor switches on. The current limit of the bench supply then saves the parts.
+    challenges:
+      - id: tame-the-spike
+        task: |
+          The motor is switched on and off, and nothing takes care of its current. Channel 1 of the oscilloscope is on the drain: look at the peak. Add a **1N4007** across the motor, the right way round, so that the drain never goes above 10 V.
+        bench:
+          - mosfet e40
+          - motor e45 e46
+          - supply 5 1 a45 GND
+          - wire yellow GP15 a40
+          - wire black GND a42
+          - wire blue a41 a46
+          - probe scope.1 b46
+        code: &pulse |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  gpio_put(15, 1);
+                  sleep_ms(100);
+                  gpio_put(15, 0);
+                  sleep_ms(50);
+              }
+          }
+        solution:
+          bench:
+            - mosfet e40
+            - motor e45 e46
+            - supply 5 1 a45 GND
+            - wire yellow GP15 a40
+            - wire black GND a42
+            - wire blue a41 a46
+            - probe scope.1 b46
+            - diode 1N4007 d46 d45
+          code: *pulse
+        hints:
+          - The plus side of the motor is row 45, with 5 V. The cathode goes there.
+          - The anode goes to the drain's side, row 46. In the list that is the first hole, so d46 to d45.
+        check:
+          - wait: 20
+          - peak: a46
+            below: 10
+            for: 400
+          - motor: [30, 250]
+  - id: motor-speed
+    title: Control the speed
+    lesson: |
+      Switch the MOSFET with PWM, and the motor gets the average voltage. Its own mass smooths the pulses, as the eye does with an LED.
+
+      Two things are different from an LED:
+
+      - The motor needs a certain voltage before it turns at all. Below about 10 % it may only hum.
+      - Between the pulses the current goes on through the flyback diode. Without the diode, every single period makes a spike.
+
+      The frequency is a compromise. Below 100 Hz the motor jerks. Up to about 16 kHz you may hear it. Far above that, the MOSFET spends more of its time half switched, and heats up.
+
+      A program that gets a speed from outside must not trust it. A speed of 150 % does not exist, and a level above the wrap means on for all of the time.
+    challenges:
+      - id: speed-by-key
+        task: |
+          Keys set the speed: `s` for **stop**, `m` for **medium**, 40 %, and `f` for **full**, 100 %. The program has the PWM ready with 1000 steps. Finish `set_speed(percent)`, and treat everything above 100 as 100. `x` tries 250.
+        bench: &drive
+          - mosfet e40
+          - motor e45 e46
+          - diode 1N4007 d46 d45
+          - supply 5 1 a45 GND
+          - wire yellow GP15 a40
+          - wire black GND a42
+          - wire blue a41 a46
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/pwm.h"
+
+          static void set_speed(uint percent) {
+              pwm_set_gpio_level(15, percent);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_set_function(15, GPIO_FUNC_PWM);
+              pwm_set_clkdiv(7, 24);
+              pwm_set_wrap(7, 999);
+              pwm_set_enabled(7, true);
+
+              while (true) {
+                  switch (getchar()) {
+                      case 's': set_speed(0); break;
+                      case 'm': set_speed(40); break;
+                      case 'f': set_speed(100); break;
+                      case 'x': set_speed(250); break;
+                  }
+              }
+          }
+        solution:
+          bench: *drive
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/pwm.h"
+
+            static void set_speed(uint percent) {
+                if (percent > 100) {
+                    percent = 100;
+                }
+                pwm_set_gpio_level(15, percent * 10);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_set_function(15, GPIO_FUNC_PWM);
+                pwm_set_clkdiv(7, 24);
+                pwm_set_wrap(7, 999);
+                pwm_set_enabled(7, true);
+
+                while (true) {
+                    switch (getchar()) {
+                        case 's': set_speed(0); break;
+                        case 'm': set_speed(40); break;
+                        case 'f': set_speed(100); break;
+                        case 'x': set_speed(250); break;
+                    }
+                }
+            }
+        hints:
+          - 1000 steps are 100 %, so 1 % is 10 steps.
+          - Check for more than 100 before you set the level.
+        check:
+          - wait: 20
+          - send: m
+          - wait: 20
+          - pulses: GP15
+            hertz: 1000
+            duty: 40
+          - wait: 400
+          - motor: [30, 130]
+          - send: x
+          - wait: 500
+          - motor: [100, 250]
+          - send: s
+          - wait: 20
+          - steady: GP15
+            for: 50

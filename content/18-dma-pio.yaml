@@ -1,0 +1,440 @@
+number: 18
+phase: 4
+title: DMA and PIO
+summary: Moving data and making signals without the core.
+steps:
+  - id: dma-copy
+    title: Somebody else carries it
+    lesson: |
+      Moving a thousand bytes keeps the core busy for thousands of cycles, and it does nothing but read and write.
+
+      **DMA**, direct memory access, is a part of the chip that does only that. You tell it from where, to where and how much, and it moves the data while the core goes on with something else. This chip has 12 **channels**, so 12 such jobs can wait or run.
+
+      ```c
+      #include "hardware/dma.h"
+
+      int channel = dma_claim_unused_channel(true);
+      dma_channel_config config = dma_channel_get_default_config(channel);
+      channel_config_set_transfer_data_size(&config, DMA_SIZE_32);
+      channel_config_set_read_increment(&config, true);
+      channel_config_set_write_increment(&config, true);
+      dma_channel_configure(channel, &config, to, from, count, true);
+      ```
+
+      `true` at the end starts it at once. **Increment** means that the address goes one element further after each transfer. For a copy in memory both do. For a register, such as the output of a UART, the address stays the same.
+
+      The data is not there yet when `dma_channel_configure` returns. Wait for the end before you use it:
+
+      ```c
+      dma_channel_wait_for_finish_blocking(channel);
+      ```
+    challenges:
+      - id: copy-a-table
+        task: |
+          The program copies a table of 256 numbers with DMA and prints the sum of the copy, which should be `32640`. It gives another number, because one setting of the channel is wrong. Find it.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/dma.h"
+
+          static uint32_t from[256];
+          static uint32_t to[256];
+
+          int main(void) {
+              stdio_init_all();
+              for (int i = 0; i < 256; i++) {
+                  from[i] = i;
+              }
+
+              int channel = dma_claim_unused_channel(true);
+              dma_channel_config config = dma_channel_get_default_config(channel);
+              channel_config_set_transfer_data_size(&config, DMA_SIZE_32);
+              channel_config_set_read_increment(&config, true);
+              channel_config_set_write_increment(&config, false);
+              dma_channel_configure(channel, &config, to, from, 256, true);
+              dma_channel_wait_for_finish_blocking(channel);
+
+              uint32_t sum = 0;
+              for (int i = 0; i < 256; i++) {
+                  sum += to[i];
+              }
+              printf("%u\n", (uint)sum);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/dma.h"
+
+            static uint32_t from[256];
+            static uint32_t to[256];
+
+            int main(void) {
+                stdio_init_all();
+                for (int i = 0; i < 256; i++) {
+                    from[i] = i;
+                }
+
+                int channel = dma_claim_unused_channel(true);
+                dma_channel_config config = dma_channel_get_default_config(channel);
+                channel_config_set_transfer_data_size(&config, DMA_SIZE_32);
+                channel_config_set_read_increment(&config, true);
+                channel_config_set_write_increment(&config, true);
+                dma_channel_configure(channel, &config, to, from, 256, true);
+                dma_channel_wait_for_finish_blocking(channel);
+
+                uint32_t sum = 0;
+                for (int i = 0; i < 256; i++) {
+                    sum += to[i];
+                }
+                printf("%u\n", (uint)sum);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The sum is 255, the last number of the table. All of them went to the same place.
+          - "channel_config_set_write_increment(&config, true);"
+        check:
+          - prints: "32640"
+  - id: dma-adc
+    title: Let the hardware set the pace
+    lesson: |
+      A peripheral has its own speed. DMA must not read faster than new data comes. For that each peripheral has a signal, a **DREQ**, short for data request. The channel moves one element each time it comes.
+
+      Here the ADC measures by itself, without the core:
+
+      ```c
+      adc_fifo_setup(true, true, 1, false, false);   // results into the queue, with a DREQ for each
+      adc_set_clkdiv(47999);                         // 48 MHz / 48000 = 1000 readings a second
+      adc_run(true);
+      ```
+
+      The ADC puts each result into a small queue, a **FIFO**. DMA takes it out and stores it in RAM. It reads from the same address each time, and writes to the next one:
+
+      ```c
+      channel_config_set_dreq(&config, DREQ_ADC);
+      ```
+
+      The core has nothing to do until the buffer is full. This is how sound and fast sensors are recorded: the readings come at even distances, however busy the program is.
+    challenges:
+      - id: record
+        task: |
+          Record **100 readings** of the potentiometer at 1000 a second with DMA, while the main program counts how often it can go round a loop. The channel has no pace yet, so it takes all 100 at once from an empty queue. Add the DREQ. The program prints how long it took, about 100 ms, and the mean, about 2048.
+        bench: &pot
+          - pot e40
+          - wire black GND a40
+          - wire yellow GP26 a41
+          - wire red 3V3 a42
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+          #include "hardware/dma.h"
+
+          static uint16_t samples[100];
+
+          int main(void) {
+              stdio_init_all();
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+              adc_fifo_setup(true, true, 1, false, false);
+              adc_set_clkdiv(47999);
+
+              int channel = dma_claim_unused_channel(true);
+              dma_channel_config config = dma_channel_get_default_config(channel);
+              channel_config_set_transfer_data_size(&config, DMA_SIZE_16);
+              channel_config_set_read_increment(&config, false);
+              channel_config_set_write_increment(&config, true);
+              // Set the pace here.
+
+              uint32_t start = time_us_32();
+              dma_channel_configure(channel, &config, samples, &adc_hw->fifo, 100, true);
+              adc_run(true);
+
+              uint32_t rounds = 0;
+              while (dma_channel_is_busy(channel)) {
+                  rounds++;   // The core is free for other work.
+              }
+              printf("%u ms\n", (uint)((time_us_32() - start) / 1000));
+
+              uint32_t sum = 0;
+              for (int i = 0; i < 100; i++) {
+                  sum += samples[i];
+              }
+              printf("mean %u, and %u rounds meanwhile\n", (uint)(sum / 100), (uint)rounds);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *pot
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+            #include "hardware/dma.h"
+
+            static uint16_t samples[100];
+
+            int main(void) {
+                stdio_init_all();
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+                adc_fifo_setup(true, true, 1, false, false);
+                adc_set_clkdiv(47999);
+
+                int channel = dma_claim_unused_channel(true);
+                dma_channel_config config = dma_channel_get_default_config(channel);
+                channel_config_set_transfer_data_size(&config, DMA_SIZE_16);
+                channel_config_set_read_increment(&config, false);
+                channel_config_set_write_increment(&config, true);
+                channel_config_set_dreq(&config, DREQ_ADC);
+
+                uint32_t start = time_us_32();
+                dma_channel_configure(channel, &config, samples, &adc_hw->fifo, 100, true);
+                adc_run(true);
+
+                uint32_t rounds = 0;
+                while (dma_channel_is_busy(channel)) {
+                    rounds++;   // The core is free for other work.
+                }
+                printf("%u ms\n", (uint)((time_us_32() - start) / 1000));
+
+                uint32_t sum = 0;
+                for (int i = 0; i < 100; i++) {
+                    sum += samples[i];
+                }
+                printf("mean %u, and %u rounds meanwhile\n", (uint)(sum / 100), (uint)rounds);
+
+                while (true) {
+                }
+            }
+        hints:
+          - Without a DREQ the channel runs as fast as it can.
+          - "channel_config_set_dreq(&config, DREQ_ADC);"
+        check:
+          - prints: "*"
+            between: [90, 110]
+          - prints: mean *
+            between: [2030, 2065]
+  - id: pio-square
+    title: A processor for pins
+    lesson: |
+      Some signals are too fast or too exact for a program, and no peripheral makes them. For these the chip has **PIO**, programmable input and output: eight tiny processors, called **state machines**, that do nothing but move pins and data.
+
+      Their programs have at most 32 instructions, from a set of nine. Each takes exactly one clock cycle, and can add a **delay** of up to 31 more. Nothing ever interrupts them, so the timing is always the same.
+
+      This program makes a square wave:
+
+      ```
+      set pins, 1  [1]    ; high for 1 + 1 cycles
+      set pins, 0  [1]    ; low for 1 + 1 cycles
+      ```
+
+      After the last instruction it starts again from the first without losing a cycle. That is called **wrap**.
+
+      Normally a tool called pioasm translates such a text. Here you build the instructions with functions of the SDK:
+
+      ```c
+      uint16_t code[] = {
+          pio_encode_set(pio_pins, 1) | pio_encode_delay(1),
+          pio_encode_set(pio_pins, 0) | pio_encode_delay(1),
+      };
+      ```
+
+      The speed follows from the clock divider: with 24 MHz divided by 24, one cycle is 1 microsecond.
+    challenges:
+      - id: exact-pulse
+        task: |
+          Make a signal on GP15 that is **high for 10 microseconds and low for 30**, over and over. That is 25000 Hz, high for 25 % of the time. One cycle is 1 microsecond already. Set the two delays.
+        bench: &led
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - probe scope.1 GP15
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/pio.h"
+
+          int main(void) {
+              uint16_t code[] = {
+                  pio_encode_set(pio_pins, 1) | pio_encode_delay(1),
+                  pio_encode_set(pio_pins, 0) | pio_encode_delay(1),
+              };
+              struct pio_program program = {.instructions = code, .length = 2, .origin = -1};
+              uint offset = pio_add_program(pio0, &program);
+
+              pio_sm_config config = pio_get_default_sm_config();
+              sm_config_set_wrap(&config, offset, offset + 1);
+              sm_config_set_set_pins(&config, 15, 1);
+              sm_config_set_clkdiv(&config, 24);
+
+              pio_gpio_init(pio0, 15);
+              pio_sm_set_consecutive_pindirs(pio0, 0, 15, 1, true);
+              pio_sm_init(pio0, 0, offset, &config);
+              pio_sm_set_enabled(pio0, 0, true);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/pio.h"
+
+            int main(void) {
+                uint16_t code[] = {
+                    pio_encode_set(pio_pins, 1) | pio_encode_delay(9),
+                    pio_encode_set(pio_pins, 0) | pio_encode_delay(29),
+                };
+                struct pio_program program = {.instructions = code, .length = 2, .origin = -1};
+                uint offset = pio_add_program(pio0, &program);
+
+                pio_sm_config config = pio_get_default_sm_config();
+                sm_config_set_wrap(&config, offset, offset + 1);
+                sm_config_set_set_pins(&config, 15, 1);
+                sm_config_set_clkdiv(&config, 24);
+
+                pio_gpio_init(pio0, 15);
+                pio_sm_set_consecutive_pindirs(pio0, 0, 15, 1, true);
+                pio_sm_init(pio0, 0, offset, &config);
+                pio_sm_set_enabled(pio0, 0, true);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The instruction itself takes one cycle, and the delay adds to that.
+          - 10 microseconds are 1 + 9 cycles.
+        check:
+          - wait: 20
+          - pulses: GP15
+            hertz: 25000
+            duty: 25
+  - id: pio-uart
+    title: A UART of your own
+    lesson: |
+      A state machine has two queues of four words. The core, or a DMA channel, puts data into one, and the machine takes it out:
+
+      - `pull` takes a word from the queue into a register that shifts. If the queue is empty, the machine **waits**;
+      - `out pins, 1` moves the lowest bit of it to the pin;
+      - `set x, n` puts a number into the small register x;
+      - `jmp x--, address` jumps if x is not 0, and takes 1 away.
+
+      That is enough for a third UART. The machine runs at 8 cycles for each bit, so each bit has to add up to exactly 8:
+
+      ```
+          pull               ; wait for a byte, the line stays high
+          set pins, 0  [6]   ; start bit: 7 cycles
+          set x, n           ; and 1 more
+      bit:
+          out pins, 1  [6]   ; data bit: 7 cycles
+          jmp x--, bit       ; and 1 more
+          set pins, 1  [7]   ; stop bit: 8 cycles
+      ```
+
+      The core only puts a byte into the queue, and is free again. People have built whole display and network interfaces like this.
+    challenges:
+      - id: eight-bits
+        task: |
+          The analyzer on GP4 decodes nonsense, because the machine sends the wrong number of data bits. `jmp x--` goes back while x was not 0 yet, so with x = 0 one bit is sent, and with x = 1 two. Set x so that **8 bits** are sent.
+        bench:
+          - wire yellow GP4 a40
+          - resistor 10000 b40 b44
+          - wire red 3V3 a44
+          - probe logic.0 GP4
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/pio.h"
+
+          int main(void) {
+              uint16_t code[] = {
+                  pio_encode_pull(false, true),                              // 0: wait for a byte
+                  pio_encode_set(pio_pins, 0) | pio_encode_delay(6),         // 1: start bit
+                  pio_encode_set(pio_x, 8),                                  // 2: how often to go back
+                  pio_encode_out(pio_pins, 1) | pio_encode_delay(6),         // 3: one data bit
+                  pio_encode_jmp_x_dec(3),                                   // 4: more bits
+                  pio_encode_set(pio_pins, 1) | pio_encode_delay(7),         // 5: stop bit
+              };
+              struct pio_program program = {.instructions = code, .length = 6, .origin = 0};
+              pio_add_program(pio0, &program);
+
+              pio_sm_config config = pio_get_default_sm_config();
+              sm_config_set_wrap(&config, 0, 5);
+              sm_config_set_set_pins(&config, 4, 1);
+              sm_config_set_out_pins(&config, 4, 1);
+              sm_config_set_clkdiv(&config, 24000000.0f / (8 * 9600));       // 8 cycles for each bit
+
+              pio_gpio_init(pio0, 4);
+              pio_sm_set_pins_with_mask(pio0, 0, 1u << 4, 1u << 4);          // the line rests high
+              pio_sm_set_consecutive_pindirs(pio0, 0, 4, 1, true);
+              pio_sm_init(pio0, 0, 0, &config);
+              pio_sm_set_enabled(pio0, 0, true);
+
+              while (true) {
+                  for (const char *p = "HELLO "; *p != 0; p++) {
+                      pio_sm_put_blocking(pio0, 0, *p);
+                  }
+                  sleep_ms(20);
+              }
+          }
+        solution:
+          bench:
+            - wire yellow GP4 a40
+            - resistor 10000 b40 b44
+            - wire red 3V3 a44
+            - probe logic.0 GP4
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/pio.h"
+
+            int main(void) {
+                uint16_t code[] = {
+                    pio_encode_pull(false, true),                              // 0: wait for a byte
+                    pio_encode_set(pio_pins, 0) | pio_encode_delay(6),         // 1: start bit
+                    pio_encode_set(pio_x, 7),                                  // 2: how often to go back
+                    pio_encode_out(pio_pins, 1) | pio_encode_delay(6),         // 3: one data bit
+                    pio_encode_jmp_x_dec(3),                                   // 4: more bits
+                    pio_encode_set(pio_pins, 1) | pio_encode_delay(7),         // 5: stop bit
+                };
+                struct pio_program program = {.instructions = code, .length = 6, .origin = 0};
+                pio_add_program(pio0, &program);
+
+                pio_sm_config config = pio_get_default_sm_config();
+                sm_config_set_wrap(&config, 0, 5);
+                sm_config_set_set_pins(&config, 4, 1);
+                sm_config_set_out_pins(&config, 4, 1);
+                sm_config_set_clkdiv(&config, 24000000.0f / (8 * 9600));       // 8 cycles for each bit
+
+                pio_gpio_init(pio0, 4);
+                pio_sm_set_pins_with_mask(pio0, 0, 1u << 4, 1u << 4);          // the line rests high
+                pio_sm_set_consecutive_pindirs(pio0, 0, 4, 1, true);
+                pio_sm_init(pio0, 0, 0, &config);
+                pio_sm_set_enabled(pio0, 0, true);
+
+                while (true) {
+                    for (const char *p = "HELLO "; *p != 0; p++) {
+                        pio_sm_put_blocking(pio0, 0, *p);
+                    }
+                    sleep_ms(20);
+                }
+            }
+        hints:
+          - "The loop runs once more than the number in x."
+          - "pio_encode_set(pio_x, 7)"
+        check:
+          - wait: 20
+          - uart: GP4
+            baud: 9600
+            says: HELLO
+            for: 100

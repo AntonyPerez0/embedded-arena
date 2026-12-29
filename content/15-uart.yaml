@@ -1,0 +1,440 @@
+number: 15
+phase: 4
+title: UART
+summary: Framing, baud rate, ring buffers, parsing commands, and checksums.
+steps:
+  - id: framing
+    title: One wire, one bit at a time
+    lesson: |
+      A **UART** sends bytes over a single wire, one bit after another. You have used one all along: the serial console.
+
+      The wire rests high. For each byte the sender makes a **frame**:
+
+      1. a **start bit**, which is low;
+      2. 8 data bits, the lowest one first;
+      3. a **stop bit**, which is high.
+
+      There is no clock wire. Both sides have to agree on how long a bit lasts. The number of bits in a second is the **baud rate**. At 9600 baud a bit takes 104 microseconds, and a byte with its 10 bits about 1 ms. If the rates differ by more than a few percent, the receiver reads garbage.
+
+      The console uses UART 0. The chip has a second one:
+
+      ```c
+      uart_init(uart1, 9600);
+      gpio_set_function(4, GPIO_FUNC_UART);   // GP4 is the output (TX) of UART 1
+      uart_puts(uart1, "HELLO\r\n");
+      ```
+
+      To see the frames, connect D0 of the logic analyzer to GP4, trigger on the falling edge, and decode UART at 9600 baud.
+    challenges:
+      - id: match-the-baud
+        task: |
+          A display that listens on **GP4** expects **9600 baud**. The program sends `READY` every 50 ms, but at another speed. Make the two match.
+        bench: &uart
+          - wire yellow GP4 a40
+          - resistor 10000 b40 b44
+          - wire red 3V3 a44
+          - probe logic.0 GP4
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/uart.h"
+
+          int main(void) {
+              uart_init(uart1, 115200);
+              gpio_set_function(4, GPIO_FUNC_UART);
+
+              while (true) {
+                  uart_puts(uart1, "READY\r\n");
+                  sleep_ms(50);
+              }
+          }
+        solution:
+          bench: *uart
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/uart.h"
+
+            int main(void) {
+                uart_init(uart1, 9600);
+                gpio_set_function(4, GPIO_FUNC_UART);
+
+                while (true) {
+                    uart_puts(uart1, "READY\r\n");
+                    sleep_ms(50);
+                }
+            }
+        hints:
+          - The second argument of uart_init is the baud rate.
+          - "uart_init(uart1, 9600);"
+        check:
+          - wait: 20
+          - uart: GP4
+            baud: 9600
+            says: READY
+            for: 200
+  - id: ring-buffer
+    title: A ring buffer
+    lesson: |
+      Bytes arrive when they like, and the program reads them when it has time. A **buffer** in between keeps them until then.
+
+      A **ring buffer** is an array whose end is joined to its start. Two numbers go round:
+
+      - **head**: where the next byte goes in;
+      - **tail**: where the next byte comes out.
+
+      ```c
+      static uint8_t ring[8];
+      static uint head, tail;
+
+      ring[head] = byte;
+      head = (head + 1) % 8;
+      ```
+
+      `% 8` gives the rest after dividing by 8, so after 7 comes 0.
+
+      When head and tail are equal, the ring is empty. If you filled every place, they would be equal again, and full would look like empty. So you leave one place free: the ring is **full** when the head's next place is the tail. A ring of 8 then holds 7 bytes.
+
+      When it is full, somebody has to decide what gets lost. Dropping the new byte and counting it is a common choice, because then you know about it.
+
+      With one writer and one reader, an interrupt can put bytes in while the main loop takes them out, and no critical section is needed: each side changes only its own number.
+    challenges:
+      - id: put-and-get
+        task: |
+          Write `put` and `get`. `put` returns `false` when the ring is full, and then changes nothing. `get` returns `-1` when it is empty. The program puts in every character that arrives. At a `.` it takes all of them out again and prints them, and then how many did not fit.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          #define SIZE 8
+
+          static uint8_t ring[SIZE];
+          static uint head;   // where the next byte goes in
+          static uint tail;   // where the next byte comes out
+
+          static bool put(uint8_t byte) {
+              ring[head] = byte;
+              head++;
+              return true;
+          }
+
+          static int get(void) {
+              return ring[tail++];
+          }
+
+          int main(void) {
+              stdio_init_all();
+              int lost = 0;
+
+              while (true) {
+                  int c = getchar();
+                  if (c != '.') {
+                      if (!put(c)) {
+                          lost++;
+                      }
+                      continue;
+                  }
+                  for (int i = 0; i < 20 && (c = get()) >= 0; i++) {
+                      putchar(c);
+                  }
+                  printf(" lost %d\n", lost);
+                  lost = 0;
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define SIZE 8
+
+            static uint8_t ring[SIZE];
+            static uint head;   // where the next byte goes in
+            static uint tail;   // where the next byte comes out
+
+            static bool put(uint8_t byte) {
+                uint next = (head + 1) % SIZE;
+                if (next == tail) {
+                    return false;
+                }
+                ring[head] = byte;
+                head = next;
+                return true;
+            }
+
+            static int get(void) {
+                if (head == tail) {
+                    return -1;
+                }
+                uint8_t byte = ring[tail];
+                tail = (tail + 1) % SIZE;
+                return byte;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                int lost = 0;
+
+                while (true) {
+                    int c = getchar();
+                    if (c != '.') {
+                        if (!put(c)) {
+                            lost++;
+                        }
+                        continue;
+                    }
+                    for (int i = 0; i < 20 && (c = get()) >= 0; i++) {
+                        putchar(c);
+                    }
+                    printf(" lost %d\n", lost);
+                    lost = 0;
+                }
+            }
+        hints:
+          - In put, work out the head's next place first. If that is the tail, return false.
+          - In get, compare head and tail first. If they are equal, return -1.
+          - "tail = (tail + 1) % SIZE; goes one place on, and from the last to the first."
+        check:
+          - wait: 20
+          - send: abc.
+          - prints: abc lost 0
+          - send: defghijklm.
+          - prints: defghij lost 3
+          - send: nopqr.
+          - prints: nopqr lost 0
+          - send: .
+          - prints: " lost 0"
+  - id: commands
+    title: Understand a command
+    lesson: |
+      A device with a UART often has a small command language: a word, perhaps a number, and the Enter key.
+
+      First collect characters until the line ends. Always check that there is room, because whoever sends may never press Enter:
+
+      ```c
+      if (length < sizeof line - 1) {
+          line[length++] = c;
+      }
+      ```
+
+      Close the text with a 0, and then look at it. `strcmp` from `<string.h>` compares two texts and gives **0 when they are the same**.
+
+      For a command with a number, `sscanf` reads text by a pattern, and returns how many values it found:
+
+      ```c
+      int value;
+      if (sscanf(line, "set %d", &value) == 1) {
+          // value is there
+      }
+      ```
+
+      A program should answer everything: what it understood, and what it did not. Without an answer, the person at the other end has to guess.
+    challenges:
+      - id: led-commands
+        task: |
+          Handle one line at a time. `on` and `off` switch the LED on GP15 and answer `ok`. `blink 5`, or any other number, answers `blinking 5 times`, without blinking for real. Anything else answers `unknown`.
+        bench: &led
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include <stdio.h>
+          #include <string.h>
+          #include "pico/stdlib.h"
+
+          static void handle(const char *line) {
+              if (strcmp(line, "on") == 0) {
+                  gpio_put(15, 1);
+                  printf("ok\n");
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              char line[20];
+              uint length = 0;
+
+              while (true) {
+                  int c = getchar();
+                  if (c == '\n') {
+                      line[length] = 0;
+                      handle(line);
+                      length = 0;
+                  } else if (length < sizeof line - 1) {
+                      line[length++] = c;
+                  }
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include <stdio.h>
+            #include <string.h>
+            #include "pico/stdlib.h"
+
+            static void handle(const char *line) {
+                int times;
+                if (strcmp(line, "on") == 0) {
+                    gpio_put(15, 1);
+                    printf("ok\n");
+                } else if (strcmp(line, "off") == 0) {
+                    gpio_put(15, 0);
+                    printf("ok\n");
+                } else if (sscanf(line, "blink %d", &times) == 1) {
+                    printf("blinking %d times\n", times);
+                } else {
+                    printf("unknown\n");
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                char line[20];
+                uint length = 0;
+
+                while (true) {
+                    int c = getchar();
+                    if (c == '\n') {
+                        line[length] = 0;
+                        handle(line);
+                        length = 0;
+                    } else if (length < sizeof line - 1) {
+                        line[length++] = c;
+                    }
+                }
+            }
+        hints:
+          - Add else if for each command, and a last else for everything that is left.
+          - "sscanf(line, \"blink %d\", &times) == 1 is true when there was a number after blink."
+        check:
+          - wait: 20
+          - send: "on\n"
+          - prints: ok
+          - wait: 10
+          - lit: red
+          - send: "blink 12\n"
+          - prints: blinking 12 times
+          - send: "dance\n"
+          - prints: unknown
+          - send: "off\n"
+          - prints: ok
+          - wait: 10
+          - dark: red
+          - send: "blink\n"
+          - prints: unknown
+  - id: checksum
+    title: Was it damaged on the way
+    lesson: |
+      A spark, a loose plug or a long cable can flip a bit. The receiver cannot see that by looking at the byte.
+
+      So the sender works out one more number from all the bytes of a message, the **checksum**, and sends it too. The receiver does the same sum and compares. When they differ, the message is thrown away.
+
+      One simple checksum combines all bytes with `^`, exclusive or. GPS receivers do it like that. A message looks like this:
+
+      `$T21*57`
+
+      The checksum covers everything between `$` and `*`, and follows as two hex digits.
+
+      ```c
+      uint8_t sum = 0;
+      for (const char *p = text; *p != 0; p++) {
+          sum ^= *p;
+      }
+      ```
+
+      XOR finds every single flipped bit. It misses two that are flipped in the same place of two bytes, and bytes that were swapped. A **CRC** finds those too, which is why most buses use one. The idea is the same.
+    challenges:
+      - id: verify
+        task: |
+          Finish `is_good`. It gets the text between `$` and `*`, and the checksum that was received. The program prints the text when the message is good, and `damaged` when it is not.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static bool is_good(const char *text, uint received) {
+              (void)text;
+              (void)received;
+              return true;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              char line[40];
+              uint length = 0;
+
+              while (true) {
+                  int c = getchar();
+                  if (c != '\n') {
+                      if (length < sizeof line - 1) {
+                          line[length++] = c;
+                      }
+                      continue;
+                  }
+                  line[length] = 0;
+                  length = 0;
+                  char text[40];
+                  uint sum;
+                  if (sscanf(line, "$%39[^*]*%x", text, &sum) == 2 && is_good(text, sum)) {
+                      printf("%s\n", text);
+                  } else {
+                      printf("damaged\n");
+                  }
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static bool is_good(const char *text, uint received) {
+                uint8_t sum = 0;
+                for (const char *p = text; *p != 0; p++) {
+                    sum ^= *p;
+                }
+                return sum == received;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                char line[40];
+                uint length = 0;
+
+                while (true) {
+                    int c = getchar();
+                    if (c != '\n') {
+                        if (length < sizeof line - 1) {
+                            line[length++] = c;
+                        }
+                        continue;
+                    }
+                    line[length] = 0;
+                    length = 0;
+                    char text[40];
+                    uint sum;
+                    if (sscanf(line, "$%39[^*]*%x", text, &sum) == 2 && is_good(text, sum)) {
+                        printf("%s\n", text);
+                    } else {
+                        printf("damaged\n");
+                    }
+                }
+            }
+        hints:
+          - Start with a sum of 0, and combine it with each character by ^=.
+          - "Return whether your sum and the received one are the same: return sum == received;"
+        check:
+          - wait: 20
+          - send: "$T21*57\n"
+          - prints: T21
+          - send: "$T29*57\n"
+          - prints: damaged
+          - send: "$MOTOR,40*63\n"
+          - prints: MOTOR,40
+          - send: "$MOTOR,40*00\n"
+          - prints: damaged

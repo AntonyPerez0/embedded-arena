@@ -47,7 +47,7 @@ export function openToolchain(llvm: WebAssembly.Module, sdkTar: Uint8Array): Too
 }
 
 /**
- * Run one LLVM tool in a folder that holds `input`: clang, ld.lld, llvm-objdump, llvm-size, llvm-nm, llvm-readelf, llvm-symbolizer or llvm-dwarfdump.
+ * Run one LLVM tool in a folder that holds `input`: clang, ld.lld, llvm-objdump, llvm-size, llvm-nm, llvm-readelf or llvm-symbolizer.
  * The SDK is at /sdk. `files` in the result is that folder afterwards.
  */
 export function runTool(tc: Toolchain, args: string[], input: Map<string, Uint8Array>): ToolRun {
@@ -79,14 +79,26 @@ export function runTool(tc: Toolchain, args: string[], input: Map<string, Uint8A
 
 const COMMON = [
   "--target=thumbv6m-none-eabi", "-mcpu=cortex-m0plus", "-mfloat-abi=soft", "-nostdinc",
-  "-g", "-Og", "-Wall", "-Wextra", "-ffunction-sections", "-fdata-sections", "-fno-color-diagnostics",
+  // The debugger's own reader (src/debugger/dwarf.ts) knows this version.
+  "-gdwarf-4", "-Wall", "-Wextra", "-ffunction-sections", "-fdata-sections", "-fno-color-diagnostics",
 ];
 const C = ["-xc", "-std=gnu17"];
 const CPP = ["-xc++", "-std=gnu++20", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-isystem", "/sdk/include-c++"];
 const HEADERS = ["-isystem", "/sdk/include-clang", "-isystem", "/sdk/include-c", "-isystem", "/sdk/include"];
 
-/** Compile and link a program. `sources` maps file names to text; .c and .cpp files are compiled, and headers are there to include. */
-export function buildFirmware(tc: Toolchain, sources: Record<string, string>): Build {
+/** A text file of the SDK, such as "include/hardware/regs/uart.h". */
+export function readSdk(tc: Toolchain, path: string): string {
+  let node: Inode | undefined = new Directory(tc.sdk);
+  for (const part of path.split("/")) node = node instanceof Directory ? node.contents.get(part) : undefined;
+  if (!(node instanceof File)) throw new Error(`the SDK has no ${path}`);
+  return new TextDecoder().decode(node.data);
+}
+
+/**
+ * Compile and link a program. `sources` maps file names to text; .c and .cpp files are compiled, and headers are there to include.
+ * For the debugger the code is not optimized, so that every line, function and variable of the source is still there to look at.
+ */
+export function buildFirmware(tc: Toolchain, sources: Record<string, string>, { debug = false } = {}): Build {
   const encoder = new TextEncoder();
   const files = new Map(Object.entries(sources).map(([name, text]) => [name, encoder.encode(text)]));
   const units = Object.keys(sources).filter((name) => /\.(c|cpp)$/.test(name));
@@ -95,7 +107,7 @@ export function buildFirmware(tc: Toolchain, sources: Record<string, string>): B
   const objects = new Map<string, Uint8Array>();
   for (const unit of units) {
     const language = unit.endsWith(".cpp") ? CPP : C;
-    const run = runTool(tc, ["clang", ...COMMON, ...language, ...HEADERS, ...tc.defines.map((d) => `-D${d}`), "-I/", "-c", unit, "-o", `${unit}.o`], files);
+    const run = runTool(tc, ["clang", ...COMMON, debug ? "-O0" : "-Og", ...language, ...HEADERS, ...tc.defines.map((d) => `-D${d}`), "-I/", "-c", unit, "-o", `${unit}.o`], files);
     messages += run.stderr;
     const object = run.files.get(`${unit}.o`);
     if (run.code !== 0 || !object) return failed(messages);

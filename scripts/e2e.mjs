@@ -148,7 +148,7 @@ const journeys = {
     await page.getByRole("button", { name: /Challenge 2/ }).click();
     await page.getByRole("list", { name: "Hints" }).getByRole("listitem").waitFor();
     await page.getByRole("link", { name: "Learn" }).first().click();
-    await page.getByText("1 of 35 steps done.").waitFor();
+    await page.getByText("1 of 83 steps done.").waitFor();
   },
   async "learn: write a program, have it judged, and do it on a phone in the light theme"(page, url) {
     await page.setViewportSize({ width: 360, height: 740 });
@@ -169,7 +169,7 @@ const journeys = {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), "the page is wider than the phone");
     await accessible(page, "step on a phone, light");
     await page.goto(`${url}/learn/`);
-    await page.getByText("1 of 35 steps done.").waitFor();
+    await page.getByText("1 of 83 steps done.").waitFor();
     await accessible(page, "learn, light");
     await page.goto(`${url}/learn/no-such-step/`);
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
@@ -410,6 +410,112 @@ int main(void) {
     await page.getByRole("combobox", { name: "Decode" }).selectOption({ label: "UART" });
     await page.getByRole("list", { name: "Decoded" }).getByText("0x4B 'K'").first().waitFor();
     await accessible(page, "logic analyzer");
+  },
+  async "debugger: stop at a breakpoint, step into, over and out of a function, and look around"(page, url) {
+    await openFlat(page, url);
+    const lines = ["#include <stdio.h>", '#include "pico/stdlib.h"', "typedef struct { int x; char name[6]; } thing_t;", 'thing_t thing = {5, "left"};', "volatile int total;", "static int square(int n) {", "    int r = n * n;", "    return r;", "}",
+      "int main(void) {", "    stdio_init_all();", "    for (int i = 3;; i++) {", "        total = square(i);", "        thing.x = total;", '        printf("%d\\n", total);', "        sleep_ms(20);", "    }", "}"];
+    await page.getByRole("textbox", { name: "Program" }).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(lines.join("\n"));
+    // A breakpoint from the keyboard, on the line of the cursor: up from the end to "total = square(i);".
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("F9");
+    await page.getByRole("button", { name: "Debug" }).click();
+    const state = page.getByRole("status", { name: "Debugger state" });
+    const stopped = async (text, name, line) => {
+      await state.getByText(text).waitFor({ timeout: 90_000 });
+      await page.getByRole("list", { name: "Call stack" }).getByRole("button", { name: `${name} line ${line}` }).and(page.locator('[aria-current="true"]')).waitFor();
+      assert.equal(await page.locator(".cm-here").textContent(), lines[line - 1]);
+    };
+    const value = (name, pattern) => shows(page, `[data-value="${name}"]`, pattern);
+    await stopped("Breakpoint on line 13.", "main", 13);
+    await value("i", /^3/);
+    await accessible(page, "debugger, variables");
+
+    // The mouse does the same with the buttons as the keys do.
+    await page.getByRole("button", { name: "Step into" }).click();
+    await stopped("On line 7.", "square", 7);
+    await value("n", /^3/);
+    await page.keyboard.press("F10");
+    await stopped("On line 8.", "square", 8);
+    await value("r", /^9/);
+    await page.getByRole("button", { name: "Step out" }).click();
+    await stopped("On line 13.", "main", 13);
+    await page.getByRole("button", { name: "Step over" }).click();
+    await stopped("On line 14.", "main", 14);
+    await value("total", /^9/);
+
+    // The whole bench stands still.
+    const output = page.getByLabel("Serial output");
+    assert.equal(await output.textContent(), "");
+    await page.getByRole("button", { name: "Watch total, and stop when it changes" }).click();
+    await page.getByRole("button", { name: "Remove the breakpoint on line 13" }).click();
+    await page.keyboard.press("F5");
+    await state.getByText("total changed from 9 to 16, on line 13.").waitFor();
+    await output.getByText("9").waitFor();
+
+    const look = async (name) => {
+      await page.getByRole("tab", { name, exact: true }).click();
+      await accessible(page, `debugger, ${name}`);
+    };
+    await look("Registers");
+    await page.getByRole("row", { name: /^sp 0x20041/ }).waitFor();
+    await look("Memory");
+    await page.getByLabel("Address", { exact: true }).fill("0x10000000");
+    await page.getByRole("button", { name: "Show", exact: true }).click();
+    await page.getByRole("rowheader", { name: "0x10000000" }).waitFor();
+    await look("Machine code");
+    await page.locator(".debug-now").waitFor();
+    await page.getByRole("button", { name: "Step one instruction" }).click();
+    await state.getByText("One instruction further.").waitFor();
+    await look("Peripherals");
+    await page.getByRole("combobox", { name: "Peripheral" }).selectOption("UART0");
+    await page.getByLabel("Find a register").fill("LCR");
+    await page.getByRole("list", { name: "Registers of UART0" }).getByText("UARTLCR_H", { exact: true }).click();
+    await page.getByRole("row", { name: /^4 FEN/ }).waitFor();
+
+    await page.getByRole("button", { name: "Continue" }).click();
+    await state.getByText("total changed from 16 to 25").waitFor();
+    await page.getByRole("button", { name: "Do not watch it" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await output.getByText("36").waitFor();
+    await page.getByRole("button", { name: "Pause" }).click();
+    await state.getByText("Paused.").waitFor();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await state.waitFor({ state: "detached" });
+  },
+  async "debugger: a hard fault in the course shows the stacked registers, and the repaired program passes"(page, url) {
+    await openFlat(page, url);
+    await page.goto(`${url}/learn/hard-fault/`);
+    await page.getByRole("heading", { level: 1, name: "When the chip refuses" }).waitFor();
+    await page.getByRole("button", { name: "Run", exact: false }).first().click();
+    const output = page.getByLabel("Serial output");
+    await output.getByText("send 5 bytes").waitFor({ timeout: 90_000 });
+    await page.getByLabel("Text to send to the Pico").fill("A1234");
+    await page.getByRole("button", { name: "Send" }).click();
+    // Without the debugger the fault is told all the same.
+    const body = page.locator(".debug-fault");
+    await body.getByText(/^The program read from address 0x[0-9a-f]{7}[13579bdf] as 4 bytes at once/).waitFor();
+    for (const name of ["r0", "r12", "lr", "pc", "xPSR"]) await body.getByRole("rowheader", { name, exact: true }).waitFor();
+    await body.getByRole("button", { name: "line 8" }).waitFor();
+    await accessible(page, "hard fault");
+    await check(page, /^Not yet\. Hard fault\./);
+    await page.getByRole("textbox", { name: "Program" }).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText(`#include <stdio.h>
+#include "pico/stdlib.h"
+static uint8_t message[5];
+int main(void) {
+    stdio_init_all();
+    puts("send 5 bytes");
+    for (int i = 0; i < 5; i++) message[i] = getchar();
+    printf("type %c\\n", message[0]);
+    printf("number %u\\n", message[1] | message[2] << 8 | message[3] << 16 | (uint)message[4] << 24);
+    while (true) {}
+}
+`);
+    await check(page, /^Passed\./);
   },
   async "bench parts: a knob, a sensor and a motor from the keyboard"(page, url) {
     await openFlat(page, url);

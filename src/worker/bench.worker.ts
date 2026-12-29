@@ -1,10 +1,12 @@
 // The bench's own thread: it compiles the learner's program and runs the simulation in step with real time.
 import { emptyBoard, type Board } from "../circuit/board.ts";
+import { Debugger, type View, type Watch } from "../debugger/debugger.ts";
+import { Program } from "../debugger/program.ts";
 import { Simulation } from "../emulator/simulation.ts";
 import { grade } from "../grader/grade.ts";
 import type { LogicSettings } from "../instruments/logic.ts";
 import type { ScopeSettings } from "../instruments/scope.ts";
-import { buildFirmware, type Toolchain } from "../toolchain/build.ts";
+import { buildFirmware, type Build, type Toolchain } from "../toolchain/build.ts";
 import { readMessages } from "../toolchain/messages.ts";
 import { describeCompiler, loadCompiler } from "./compiler.ts";
 import type { Event, Language, Phase, Request } from "./protocol.ts";
@@ -29,7 +31,45 @@ function bench(board: Board): Simulation {
   const made = new Simulation(board);
   made.onSerial = (byte) => void (serial += decoder.decode(Uint8Array.of(byte), { stream: true }));
   made.onDamage = (damage) => post({ type: "damage", damage });
+  made.onFault = ({ isEnd }) => void (hasFallen = !isEnd);
   return made;
+}
+
+/** The program that runs, for the debugger. */
+let session: { build: Build; file: string; attach: boolean; breakpoints: number[]; watch: Watch | null } | null = null;
+let program: Program | null = null;
+let bug: Debugger | null = null;
+/** A hard fault that the page has not been told about. */
+let hasFallen = false;
+let view: View = { frame: null, memory: 0x20000000, peripheral: null };
+let stops = 0;
+
+/** Look into the program that was just started, or that has just failed. */
+function openDebugger(): Debugger {
+  program ??= new Program(toolchain!, session!.build.elf, session!.file);
+  bug = new Debugger(toolchain!, program, sim, session!.attach);
+  return bug;
+}
+
+function start(image: Uint8Array) {
+  sim.load(image);
+  hasFallen = false;
+  bug = null;
+  if (session!.attach) {
+    const made = openDebugger();
+    post({ type: "breakpoints", lines: made.setBreakpoints(session!.breakpoints) });
+    made.setWatch(session!.watch);
+  }
+  phase("running");
+}
+
+/** Tell the page where the program stands. */
+function showHalt(isNew: boolean) {
+  if (isNew) {
+    stops++;
+    view = { ...view, frame: null };
+  }
+  post({ type: "halted", halt: bug!.halt(view), stop: stops });
 }
 
 let sim = bench(emptyBoard());
@@ -68,13 +108,21 @@ function tick() {
   if ((start - base.at) * 1e6 - (sim.nanos - base.nanos) > LATE * 1e6) base = { at: start - FRAME, nanos: sim.nanos };
   const target = base.nanos + (start - base.at) * 1e6;
   try {
-    while (sim.nanos < target && performance.now() - start < FRAME) sim.step();
+    while (sim.nanos < target && !sim.pico?.halted && performance.now() - start < FRAME) sim.step();
   } catch (error) {
     sim.load(null);
     post({ type: "failed", text: `The emulated Pico stopped: ${error instanceof Error ? error.message : String(error)}` });
     phase("stopped");
   }
-  report(sim.settled);
+  const isHalted = sim.pico?.halted === true;
+  report(sim.settled || isHalted);
+  if (current === "running" && (isHalted || hasFallen)) {
+    hasFallen = false;
+    if (!bug) openDebugger();
+    if (isHalted) phase("halted");
+    showHalt(true);
+  }
+  if (isHalted) return;
   const now = performance.now();
   if (sim.running && now - measured.at > 500) {
     post({ type: "speed", speed: (sim.nanos - measured.nanos) / 1e6 / (now - measured.at) });
@@ -105,7 +153,7 @@ let latest = 0;
  * Compile a program, after fetching the compiler if this is the first time. Null when there is nothing to run: the program has
  * a mistake, the compiler did not load, or the learner stopped in the meantime. The page is told which.
  */
-async function compile(code: string, language: Language, mine: number): Promise<Uint8Array | null> {
+async function compile(code: string, language: Language, mine: number, debug = false): Promise<Build | null> {
   try {
     if (!toolchain) {
       phase("downloading");
@@ -116,10 +164,10 @@ async function compile(code: string, language: Language, mine: number): Promise<
     if (mine !== latest) return null;
     phase("compiling");
     const file = `main.${language}`;
-    const build = buildFirmware(toolchain, { [file]: code });
+    const build = buildFirmware(toolchain, { [file]: code }, { debug });
     const diagnostics = readMessages(build.messages, file);
     post({ type: "built", diagnostics });
-    if (build.ok) return build.image;
+    if (build.ok) return build;
     if (diagnostics.length === 0) post({ type: "failed", text: build.messages || "The compiler stopped without a message." });
     phase("stopped");
   } catch (error) {
@@ -130,14 +178,15 @@ async function compile(code: string, language: Language, mine: number): Promise<
   return null;
 }
 
-async function run(code: string, language: Language) {
+async function run({ code, language, debug = false, breakpoints = [] }: Extract<Request, { type: "run" }>) {
   const mine = ++latest;
   sim.load(null);
   wake();
-  const image = await compile(code, language, mine);
-  if (!image) return;
-  sim.load(image);
-  phase("running");
+  const build = await compile(code, language, mine, debug);
+  if (!build) return;
+  session = { build, file: `main.${language}`, attach: debug, breakpoints, watch: null };
+  program = null;
+  start(build.image);
   wake();
 }
 
@@ -146,7 +195,7 @@ async function check({ id, board, code, language, checks }: Extract<Request, { t
   sim.load(null);
   phase("stopped");
   wake();
-  const image = code === undefined ? null : await compile(code, language, mine);
+  const image = code === undefined ? null : ((await compile(code, language, mine))?.image ?? null);
   if (code !== undefined && !image) return;
   phase("checking");
   const judged = new Simulation(board);
@@ -189,7 +238,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       sim.armScope();
       break;
     case "run":
-      void run(data.code, data.language);
+      void run(data);
       return;
     case "stop":
       latest++;
@@ -197,8 +246,29 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       phase("stopped");
       break;
     case "reset":
-      if (current === "running") sim.reset();
+      if (current === "running" || current === "halted") start(session!.build.image);
       break;
+    case "breakpoints":
+      if (!session) return;
+      session.breakpoints = data.lines;
+      if (session.attach && bug) post({ type: "breakpoints", lines: bug.setBreakpoints(data.lines) });
+      return;
+    case "watch":
+      if (session) session.watch = data.watch;
+      bug?.setWatch(data.watch);
+      return;
+    case "pause":
+      if (current === "running") bug?.pause();
+      break;
+    case "go":
+      if (current !== "halted") return;
+      bug!.go(data.how);
+      if (!sim.pico!.halted) phase("running");
+      break;
+    case "view":
+      view = data.view;
+      if (bug && (current === "halted" || sim.pico?.fault)) showHalt(false);
+      return;
     case "serial":
       sim.send(data.text);
       break;

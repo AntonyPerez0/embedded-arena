@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { marked } from "marked";
 import { Check, RotateCcw } from "lucide-react";
-import { formatOhms } from "../circuit/board.ts";
+import { CATALOG, KINDS, formatFarads, formatOhms } from "../circuit/board.ts";
 import { layout } from "../content/layout.ts";
 import type { Challenge, Module, Step as CourseStep } from "../content/schema.ts";
 import { Workbench } from "../components/Workbench";
@@ -18,13 +18,22 @@ const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** A line of a bench file (src/content/layout.ts) in words. */
 function inWords(line: string): string {
-  const [kind, a, b, c] = line.trim().split(/\s+/);
+  const [kind, a, b, c, d] = line.trim().split(/\s+/);
   switch (kind) {
     case "wire": return `${capital(a)} jumper wire from ${b} to ${c}`;
     case "resistor": return `${formatOhms(Number(a))} resistor from ${b} to ${c}`;
     case "led": return `${capital(a)} LED, long leg in ${b}, short leg in ${c}`;
     case "button": return `Button with its first leg in ${a}`;
-    default: return `Multimeter on ${a}, red probe on ${b}, black probe on ${c}`;
+    case "probe": return `${a.replace(/^scope\.(\d)/, "Oscilloscope channel $1").replace(/^logic\.(\d)/, "Logic analyzer D$1")} on ${b}`;
+    case "supply": return `Bench supply on, set to ${a} V and at most ${b} A, red lead on ${c}, black lead on ${d}`;
+    case "meter": return `Multimeter on ${a}, red probe on ${b}, black probe on ${c}`;
+    default: {
+      const { title, legs, turns } = CATALOG[KINDS.find((known) => known === kind)!];
+      if (turns) return `${title} with its ${legs[0].name} in ${a}${b ? `, turned ${Number(b) === 2 ? "round" : `by ${b} quarter turn${b === "1" ? "" : "s"}`}` : ""}`;
+      return kind === "diode" || kind === "ceramic" || kind === "electrolytic"
+        ? `${title} ${kind === "diode" ? a : formatFarads(Number(a))}, ${legs[0].name} in ${b}, ${legs[1].name} in ${c}`
+        : `${title}, ${legs[0].name} in ${a}, ${legs[1].name} in ${b}`;
+    }
   }
 }
 

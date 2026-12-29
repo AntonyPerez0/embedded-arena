@@ -1,0 +1,294 @@
+number: 20
+phase: 5
+title: Scope and logic analyzer
+summary: Triggers, measuring timing, finding a glitch, and decoding a bus.
+steps:
+  - id: measure-timing
+    title: Measure, do not assume
+    lesson: |
+      A program says `busy_wait_us(250)`. How long is the pin really high? Only a measurement tells you, and the tool for it is the **oscilloscope**: it draws the voltage over time.
+
+      1. Put the probe of channel 1 on the pin, for example `GP15`.
+      2. Set **Time per division** so that you see two or three periods. The screen is ten divisions wide.
+      3. Set the **trigger**: the moment that goes to the middle of the screen. With a rising edge at 1.5 V, each picture starts at the same place of the signal, and it stands still.
+      4. Read the frequency below the screen, or switch on the **cursors** and put them on two edges.
+
+      In a loop, everything takes time: the waits, the work, and the jump back to the start. A period made of waits is always longer than the sum of the waits, by an amount that you did not write down anywhere.
+
+      To hold a period exactly, wait for a **moment**, not for a while. Work out when the next period starts, do your work, and then wait until then:
+
+      ```c
+      uint32_t next = time_us_32();
+      while (true) {
+          // work
+          next += 1000;
+          while ((int32_t)(next - time_us_32()) > 0) {
+          }
+      }
+      ```
+    challenges:
+      - id: hold-the-period
+        task: |
+          GP15 should go up **1000 times a second** and stay high for 250 microseconds. The programmer waited 250 and 750 microseconds, and forgot that `do_work` takes time too. Measure the frequency with the scope, then make the period exact. `do_work` has to stay.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - probe scope.1 GP15
+        code: |
+          #include "pico/stdlib.h"
+
+          // Takes a little longer each time than you would think.
+          static void do_work(void) {
+              busy_wait_us(120);
+          }
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  gpio_put(15, 1);
+                  busy_wait_us(250);
+                  gpio_put(15, 0);
+                  do_work();
+                  busy_wait_us(750);
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - probe scope.1 GP15
+          code: |
+            #include "pico/stdlib.h"
+
+            // Takes a little longer each time than you would think.
+            static void do_work(void) {
+                busy_wait_us(120);
+            }
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                uint32_t next = time_us_32();
+
+                while (true) {
+                    gpio_put(15, 1);
+                    busy_wait_us(250);
+                    gpio_put(15, 0);
+                    do_work();
+                    next += 1000;
+                    while ((int32_t)(next - time_us_32()) > 0) {
+                    }
+                }
+            }
+        hints:
+          - "Remember when the period began, and wait until 1000 microseconds after that, however long the work took."
+          - "Before the loop: uint32_t next = time_us_32(); At the end of the loop: add 1000 to next, then wait until time_us_32() has reached it."
+        check:
+          - wait: 20
+          - pulses: GP15
+            hertz: 1000
+            duty: 25
+  - id: find-a-glitch
+    title: Catch a glitch
+    lesson: |
+      A **glitch** is a very short pulse that should not be there. You do not see it on an LED, and a program that looks at the pin now and then misses it. But a motor driver or another chip can react to it.
+
+      You find it with a trigger. If a line should always be high, then *any* falling edge is the mistake:
+
+      1. Probe on the line, trigger on the **falling** edge at 1.5 V.
+      2. Mode **Single**. The scope waits, takes one picture when the edge comes, and keeps it.
+      3. Choose a short time per division, such as 1 µs, and press **Arm** again. Now you can see how long the pulse is.
+
+      Put the second channel on another line that you suspect. If both change at the same moment, you have found the connection.
+
+      A common cause is a program that writes a whole port at once. `gpio_put_all(value)` sets **every** pin of the chip, also those that you did not think of.
+    challenges:
+      - id: quiet-enable
+        task: |
+          GP15 enables a machine and must stay **high**. It drops for a few microseconds whenever the lamp on GP10 changes. Catch it with the scope: channel 1 on GP15, falling edge, single. Then change the program so that switching the lamp touches only the lamp.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire orange GP10 a35
+          - wire black GND a40
+          - probe scope.1 GP15
+          - probe scope.2 GP10
+        code: |
+          #include "pico/stdlib.h"
+
+          #define ENABLE 15   // has to stay high while the machine runs
+          #define LAMP   10
+
+          int main(void) {
+              gpio_init(ENABLE);
+              gpio_set_dir(ENABLE, GPIO_OUT);
+              gpio_init(LAMP);
+              gpio_set_dir(LAMP, GPIO_OUT);
+              gpio_put(ENABLE, 1);
+              bool is_lit = false;
+
+              while (true) {
+                  is_lit = !is_lit;
+                  gpio_put_all(is_lit ? 1u << LAMP : 0);
+                  busy_wait_us(2);   // let the lamp's driver settle
+                  gpio_put(ENABLE, 1);
+                  sleep_ms(25);
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - resistor 330 e35 e39
+            - led green d39 d40
+            - wire orange GP10 a35
+            - wire black GND a40
+            - probe scope.1 GP15
+            - probe scope.2 GP10
+          code: |
+            #include "pico/stdlib.h"
+
+            #define ENABLE 15   // has to stay high while the machine runs
+            #define LAMP   10
+
+            int main(void) {
+                gpio_init(ENABLE);
+                gpio_set_dir(ENABLE, GPIO_OUT);
+                gpio_init(LAMP);
+                gpio_set_dir(LAMP, GPIO_OUT);
+                gpio_put(ENABLE, 1);
+                bool is_lit = false;
+
+                while (true) {
+                    is_lit = !is_lit;
+                    gpio_put(LAMP, is_lit);
+                    sleep_ms(25);
+                }
+            }
+        hints:
+          - "gpio_put_all sets all pins from the bits of one number. The bit of GP15 is 0 in it."
+          - "gpio_put(LAMP, is_lit); changes one pin only. The line that repairs ENABLE afterwards is then not needed."
+        check:
+          - wait: 40
+          - steady: GP15
+            for: 200
+          - pulses: GP10
+            hertz: 20
+          - lit: red
+  - id: decode-a-bus
+    title: Read what is on the bus
+    lesson: |
+      When two chips do not understand each other, look at what was really said. The **logic analyzer** records eight lines as high or low, and turns them into bytes.
+
+      1. Put D0 on SDA and D1 on SCL, here GP4 and GP5.
+      2. Trigger on channel 0, falling: every I2C message starts with SDA going low.
+      3. Set the window to 1 ms, and **Decode** to I2C.
+
+      The list then shows each byte, and whether it was answered:
+
+      ```
+      start
+      address 0x48 write, ok
+      0x00, ok
+      ```
+
+      "no answer" after the address means that no chip with this address is there. Compare the address with the datasheet before you blame the wires.
+
+      There is a classic trap. The address has 7 bits, and on the wire an eighth one follows, which says read or write. Some datasheets give the 7-bit address, such as `0x48`, and others the whole byte, `0x90` to write and `0x91` to read. It is the same chip. The SDK wants the 7-bit one, so shift the other right by one.
+    challenges:
+      - id: seven-bits
+        task: |
+          The sensor board came with a note: "address 0x90 to write, 0x91 to read". The program uses `0x90`, and nobody answers. Watch the bus with the analyzer, and see which address is really sent. Then give the program the right one.
+        bench:
+          - thermometer a40
+          - wire red 3V3 b40
+          - wire black GND b41
+          - wire yellow GP5 b42
+          - wire blue GP4 b43
+          - resistor 4700 c42 c46
+          - resistor 4700 c43 c47
+          - wire red b46 b47
+          - wire red c40 d46
+          - probe logic.0 GP4
+          - probe logic.1 GP5
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          #define SENSOR 0x90
+
+          int main(void) {
+              stdio_init_all();
+              i2c_init(i2c0, 100 * 1000);
+              gpio_set_function(4, GPIO_FUNC_I2C);
+              gpio_set_function(5, GPIO_FUNC_I2C);
+
+              while (true) {
+                  uint8_t reg = 0;
+                  uint8_t data[2];
+                  if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) == 1 &&
+                      i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) == 2) {
+                      printf("%d degrees\n", data[0]);
+                  } else {
+                      printf("no answer\n");
+                  }
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench:
+            - thermometer a40
+            - wire red 3V3 b40
+            - wire black GND b41
+            - wire yellow GP5 b42
+            - wire blue GP4 b43
+            - resistor 4700 c42 c46
+            - resistor 4700 c43 c47
+            - wire red b46 b47
+            - wire red c40 d46
+            - probe logic.0 GP4
+            - probe logic.1 GP5
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            #define SENSOR 0x48
+
+            int main(void) {
+                stdio_init_all();
+                i2c_init(i2c0, 100 * 1000);
+                gpio_set_function(4, GPIO_FUNC_I2C);
+                gpio_set_function(5, GPIO_FUNC_I2C);
+
+                while (true) {
+                    uint8_t reg = 0;
+                    uint8_t data[2];
+                    if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) == 1 &&
+                        i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) == 2) {
+                        printf("%d degrees\n", data[0]);
+                    } else {
+                        printf("no answer\n");
+                    }
+                    sleep_ms(100);
+                }
+            }
+        hints:
+          - "The note counts the read or write bit as part of the address."
+          - "0x90 >> 1 is 0x48."
+        check:
+          - prints: 21 degrees
+          - prints: 21 degrees

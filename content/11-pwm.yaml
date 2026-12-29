@@ -1,0 +1,417 @@
+number: 11
+phase: 3
+title: Timers and PWM
+summary: Dimming an LED, moving a servo, making a tone, and doing two things at once.
+steps:
+  - id: pwm-dim
+    title: Dim an LED
+    lesson: |
+      A pin is either high or low. To make an LED half as bright, you switch it on and off quickly, so that it is on for half of the time. The eye sees the average. This is **pulse-width modulation**, or **PWM**.
+
+      Two numbers describe it:
+
+      - the **frequency**: how many times a second it goes on;
+      - the **duty cycle**: for what part of each period it is on, in percent.
+
+      The chip has PWM hardware, so the program does not have to do the switching. It has 8 **slices**, each with a counter and two outputs. The counter goes from 0 up to a number called **wrap**, then starts again. The output is high while the counter is below the **level**.
+
+      On this bench the chip's clock runs at 24 MHz. Divide it by 24, and the counter takes one step each microsecond:
+
+      ```c
+      #include "hardware/pwm.h"
+
+      gpio_set_function(15, GPIO_FUNC_PWM);
+      uint slice = pwm_gpio_to_slice_num(15);
+      pwm_set_clkdiv(slice, 24);        // 1 step = 1 microsecond
+      pwm_set_wrap(slice, 999);         // 1000 steps = 1 ms = 1000 times a second
+      pwm_set_gpio_level(15, 500);      // high for 500 of the 1000 steps
+      pwm_set_enabled(slice, true);
+      ```
+
+      The counter counts from 0 to 999, and that is 1000 steps. This is why wrap is one less than the period.
+    challenges:
+      - id: quarter
+        task: |
+          Give GP15 a PWM signal of **1000 Hz** that is high for **25 %** of the time.
+        bench: &led
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/pwm.h"
+
+          int main(void) {
+              gpio_set_function(15, GPIO_FUNC_PWM);
+              uint slice = pwm_gpio_to_slice_num(15);
+              pwm_set_clkdiv(slice, 24);
+              pwm_set_wrap(slice, 99);
+              pwm_set_gpio_level(15, 50);
+              pwm_set_enabled(slice, true);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/pwm.h"
+
+            int main(void) {
+                gpio_set_function(15, GPIO_FUNC_PWM);
+                uint slice = pwm_gpio_to_slice_num(15);
+                pwm_set_clkdiv(slice, 24);
+                pwm_set_wrap(slice, 999);
+                pwm_set_gpio_level(15, 250);
+                pwm_set_enabled(slice, true);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The program counts 100 steps of 1 microsecond, so it makes 10000 periods a second. You need 1000 steps.
+          - The level is a quarter of the 1000 steps.
+        check:
+          - wait: 20
+          - pulses: GP15
+            hertz: 1000
+            duty: 25
+      - id: ten-levels
+        task: |
+          Let a digit from `0` to `9` set the brightness: `0` is off, `9` is 90 %, and `5` is 50 %. Keep the frequency at 1000 Hz.
+        bench: *led
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/pwm.h"
+
+          int main(void) {
+              stdio_init_all();
+              gpio_set_function(15, GPIO_FUNC_PWM);
+              uint slice = pwm_gpio_to_slice_num(15);
+              pwm_set_clkdiv(slice, 24);
+              pwm_set_wrap(slice, 999);
+              pwm_set_enabled(slice, true);
+
+              while (true) {
+                  int c = getchar();
+                  if (c >= '0' && c <= '9') {
+                      // Set the level from the digit.
+                  }
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/pwm.h"
+
+            int main(void) {
+                stdio_init_all();
+                gpio_set_function(15, GPIO_FUNC_PWM);
+                uint slice = pwm_gpio_to_slice_num(15);
+                pwm_set_clkdiv(slice, 24);
+                pwm_set_wrap(slice, 999);
+                pwm_set_enabled(slice, true);
+
+                while (true) {
+                    int c = getchar();
+                    if (c >= '0' && c <= '9') {
+                        pwm_set_gpio_level(15, (c - '0') * 100);
+                    }
+                }
+            }
+        hints:
+          - "c - '0' turns the character into the number."
+          - 10 % of 1000 steps are 100 steps.
+        check:
+          - wait: 20
+          - send: "5"
+          - wait: 20
+          - pulses: GP15
+            hertz: 1000
+            duty: 50
+          - send: "9"
+          - wait: 20
+          - pulses: GP15
+            hertz: 1000
+            duty: 90
+          - send: "0"
+          - wait: 20
+          - dark: red
+            for: 50
+  - id: servo-pulses
+    title: Move a servo
+    lesson: |
+      A **servo** is a small motor with gears and a sensor. It turns its arm to an angle and holds it there. You tell it the angle with the length of a pulse, 50 times a second:
+
+      | Pulse | Angle of this SG90 |
+      |---|---|
+      | 0.5 ms | 0° |
+      | 1.45 ms | 90° |
+      | 2.4 ms | 180° |
+
+      That is PWM again. 50 times a second is one period every 20 ms, or 20000 steps of 1 microsecond.
+
+      Between the ends the angle follows a straight line. For 180° the pulse gets 1900 microseconds longer, so:
+
+      ```c
+      uint us = 500 + degrees * 1900 / 180;
+      ```
+
+      Multiply first and divide after. `degrees / 180` alone would give 0, because whole numbers drop the rest.
+
+      A servo needs 5 V and more current than a pin can give. Its red wire goes to **VBUS**, the 5 V from the USB cable. Only its orange signal wire goes to a pin.
+    challenges:
+      - id: to-an-angle
+        task: |
+          Finish `turn_to` so that the arm goes to the angle it is given. The program turns to **30°**, and to **150°** when a `t` arrives.
+        bench: &servo
+          - servo e40
+          - wire black GND a40
+          - wire red VBUS a41
+          - wire orange GP16 a42
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/pwm.h"
+
+          #define SERVO 16
+
+          static void turn_to(uint degrees) {
+              (void)degrees;
+              pwm_set_gpio_level(SERVO, 1450);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_set_function(SERVO, GPIO_FUNC_PWM);
+              uint slice = pwm_gpio_to_slice_num(SERVO);
+              pwm_set_clkdiv(slice, 24);
+              pwm_set_wrap(slice, 19999);
+              turn_to(30);
+              pwm_set_enabled(slice, true);
+
+              while (true) {
+                  if (getchar() == 't') {
+                      turn_to(150);
+                  }
+              }
+          }
+        solution:
+          bench: *servo
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/pwm.h"
+
+            #define SERVO 16
+
+            static void turn_to(uint degrees) {
+                pwm_set_gpio_level(SERVO, 500 + degrees * 1900 / 180);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_set_function(SERVO, GPIO_FUNC_PWM);
+                uint slice = pwm_gpio_to_slice_num(SERVO);
+                pwm_set_clkdiv(slice, 24);
+                pwm_set_wrap(slice, 19999);
+                turn_to(30);
+                pwm_set_enabled(slice, true);
+
+                while (true) {
+                    if (getchar() == 't') {
+                        turn_to(150);
+                    }
+                }
+            }
+        hints:
+          - One step of the counter is 1 microsecond here, so the level is the length of the pulse in microseconds.
+          - "pwm_set_gpio_level(SERVO, 500 + degrees * 1900 / 180);"
+        check:
+          - wait: 400
+          - servo: 30
+          - pulses: GP16
+            hertz: 50
+          - send: t
+          - wait: 500
+          - servo: 150
+  - id: play-a-tone
+    title: Make a tone
+    lesson: |
+      A **piezo buzzer** bends a little when it gets a voltage. Switch the pin on and off 440 times a second, and you hear a tone of 440 Hz.
+
+      For a tone you change the frequency and keep the duty cycle at 50 %. The frequency follows from the wrap:
+
+      ```c
+      uint steps = 1000000 / hertz;     // microseconds in one period
+      pwm_set_wrap(slice, steps - 1);
+      pwm_set_gpio_level(17, steps / 2);
+      ```
+
+      The counter has 16 bits, so wrap can be 65535 at most. With steps of 1 microsecond, the lowest tone is about 15 Hz.
+
+      To be silent, set the level to 0.
+    challenges:
+      - id: two-notes
+        task: |
+          Write `tone(hertz)`. The program then plays **440 Hz** for 300 ms, **880 Hz** for 300 ms, and stops.
+        bench: &buzzer
+          - piezo e40
+          - wire yellow GP17 a40
+          - wire black GND a43
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/pwm.h"
+
+          #define BUZZER 17
+
+          static void tone(uint hertz) {
+              (void)hertz;
+          }
+
+          int main(void) {
+              gpio_set_function(BUZZER, GPIO_FUNC_PWM);
+              uint slice = pwm_gpio_to_slice_num(BUZZER);
+              pwm_set_clkdiv(slice, 24);
+              pwm_set_enabled(slice, true);
+
+              tone(440);
+              sleep_ms(300);
+              tone(880);
+              sleep_ms(300);
+              pwm_set_gpio_level(BUZZER, 0);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *buzzer
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/pwm.h"
+
+            #define BUZZER 17
+
+            static void tone(uint hertz) {
+                uint steps = 1000000 / hertz;
+                pwm_set_wrap(pwm_gpio_to_slice_num(BUZZER), steps - 1);
+                pwm_set_gpio_level(BUZZER, steps / 2);
+            }
+
+            int main(void) {
+                gpio_set_function(BUZZER, GPIO_FUNC_PWM);
+                uint slice = pwm_gpio_to_slice_num(BUZZER);
+                pwm_set_clkdiv(slice, 24);
+                pwm_set_enabled(slice, true);
+
+                tone(440);
+                sleep_ms(300);
+                tone(880);
+                sleep_ms(300);
+                pwm_set_gpio_level(BUZZER, 0);
+
+                while (true) {
+                }
+            }
+        hints:
+          - A second has 1000000 microseconds. Divide them by the frequency to get the length of one period.
+          - Set the wrap to one less than that, and the level to half of it.
+        check:
+          - wait: 150
+          - tone: 440
+          - wait: 300
+          - tone: 880
+          - wait: 250
+          - steady: GP17
+            for: 50
+  - id: no-more-sleep
+    title: Two things at once
+    lesson: |
+      `sleep_ms` stops the whole program. With it, two LEDs cannot blink at speeds that have nothing to do with each other.
+
+      The cure is to ask what time it is, and act when a moment has come. `time_us_32()` gives the microseconds since the start. It reads the `TIMERAWL` register that you know.
+
+      ```c
+      uint32_t last = 0;
+      while (true) {
+          uint32_t now = time_us_32();
+          if (now - last >= 100000) {   // 100 ms have passed
+              last += 100000;
+              // do it
+          }
+      }
+      ```
+
+      Each job has its own `last`. The loop runs round thousands of times a second and never waits, so every job gets its turn. This is called a **super-loop**.
+
+      `last += 100000` keeps the rhythm. `last = now` would be a little late each time, and the delays would add up.
+    challenges:
+      - id: two-rates
+        task: |
+          Blink both LEDs, each at its own speed. Flip the **red** one on GP15 every **50 ms**, which gives 10 Hz, and the **green** one on GP12 every **125 ms**, which gives 4 Hz.
+        bench: &two
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire green GP12 a35
+          - wire black GND a40
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(12);
+              gpio_set_dir(12, GPIO_OUT);
+
+              while (true) {
+                  gpio_xor_mask(1u << 15);
+                  sleep_ms(50);
+                  gpio_xor_mask(1u << 12);
+                  sleep_ms(125);
+              }
+          }
+        solution:
+          bench: *two
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(12);
+                gpio_set_dir(12, GPIO_OUT);
+                uint32_t red = time_us_32();
+                uint32_t green = red;
+
+                while (true) {
+                    uint32_t now = time_us_32();
+                    if (now - red >= 50000) {
+                        red += 50000;
+                        gpio_xor_mask(1u << 15);
+                    }
+                    if (now - green >= 125000) {
+                        green += 125000;
+                        gpio_xor_mask(1u << 12);
+                    }
+                }
+            }
+        hints:
+          - Take both sleeps out. Keep one time for red and one for green.
+          - "if (now - red >= 50000) { red += 50000; gpio_xor_mask(1u << 15); }"
+        check:
+          - wait: 20
+          - pulses: GP15
+            hertz: 10
+            duty: 50
+          - pulses: GP12
+            hertz: 4
+            duty: 50

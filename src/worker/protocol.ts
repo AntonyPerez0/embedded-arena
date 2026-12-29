@@ -1,5 +1,6 @@
 import type { Board } from "../circuit/board.ts";
 import type { Check } from "../content/schema.ts";
+import type { Go, Halt, View, Watch } from "../debugger/debugger.ts";
 import type { Damage, Readings } from "../emulator/simulation.ts";
 import type { Result } from "../grader/grade.ts";
 import type { LogicFrame, LogicSettings } from "../instruments/logic.ts";
@@ -22,13 +23,21 @@ export type Request =
   | { type: "logic"; settings: LogicSettings | null }
   /** Wait for the next single shot. */
   | { type: "arm" }
-  | { type: "run"; code: string; language: Language }
+  /** With `debug` the program is built without optimization, and halts at the breakpoints. */
+  | { type: "run"; code: string; language: Language; debug?: boolean; breakpoints?: number[] }
+  /** The lines to halt at from now on. */
+  | { type: "breakpoints"; lines: number[] }
+  | { type: "watch"; watch: Watch | null }
+  | { type: "pause" }
+  | { type: "go"; how: Go }
+  /** What the debugger's window looks at while the program is halted. */
+  | { type: "view"; view: View }
   | { type: "stop" }
   | { type: "reset" }
   | { type: "serial"; text: string };
 
 /** What the worker is doing with a program. */
-export type Phase = "stopped" | "downloading" | "compiling" | "running" | "checking";
+export type Phase = "stopped" | "downloading" | "compiling" | "running" | "halted" | "checking";
 
 /** From the worker to the page. */
 export type Event =
@@ -40,6 +49,10 @@ export type Event =
   | { type: "graded"; id: string; result: Result }
   /** `text` says what went wrong, for the learner. */
   | { type: "failed"; text: string }
+  /** The lines at which the breakpoints really are: one on a line without code moves to the next that has some. */
+  | { type: "breakpoints"; lines: number[] }
+  /** The program stands still, or a hard fault ended it. `stop` counts the times, and stays the same when only the view changes. */
+  | { type: "halted"; halt: Halt; stop: number }
   | { type: "serial"; text: string }
   /** Simulated time over real time, lately. */
   | { type: "speed"; speed: number }

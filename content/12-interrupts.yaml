@@ -1,0 +1,515 @@
+number: 12
+phase: 3
+title: Interrupts
+summary: Handlers, how short they must be, shared data, races and critical sections.
+steps:
+  - id: first-interrupt
+    title: Let the hardware call you
+    lesson: |
+      A program that asks a pin again and again is **polling**. If it is busy with something else, it notices late or not at all.
+
+      An **interrupt** turns that round. The hardware stops whatever the core does, runs a function of yours, the **handler**, and then the core goes on where it was. The core finds the handler's address in a table in memory, the **vector table**, with one entry for each kind of interrupt.
+
+      The SDK does the set-up for pins:
+
+      ```c
+      static void on_edge(uint pin, uint32_t events) {
+          // runs when the pin falls
+      }
+
+      gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_edge);
+      ```
+
+      `GPIO_IRQ_EDGE_FALL` is the moment when the pin goes from high to low. With a pull-up and a button to GND, that is the press.
+
+      `on_edge` without parentheses is the function's address. A function that you hand over so that others can call it is a **callback**.
+
+      The time from the event to the first line of the handler is the **latency**. The core itself needs about 15 clock cycles, which is under a microsecond.
+    challenges:
+      - id: react-at-once
+        task: |
+          The main loop is busy for a second at a time, so it sees the button late. Light the LED from an **interrupt** when the button on GP14 goes down. It must be lit within 20 ms.
+        bench: &button
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include "pico/stdlib.h"
+
+          static void on_press(uint pin, uint32_t events) {
+              (void)pin;
+              (void)events;
+              gpio_put(15, 1);
+          }
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+
+              while (true) {
+                  if (!gpio_get(14)) {
+                      on_press(14, 0);
+                  }
+                  sleep_ms(1000);   // a long piece of work
+              }
+          }
+        solution:
+          bench: *button
+          code: |
+            #include "pico/stdlib.h"
+
+            static void on_press(uint pin, uint32_t events) {
+                (void)pin;
+                (void)events;
+                gpio_put(15, 1);
+            }
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_press);
+
+                while (true) {
+                    sleep_ms(1000);   // a long piece of work
+                }
+            }
+        hints:
+          - The handler is there already. Tell the chip to call it.
+          - "gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_press);"
+        check:
+          - wait: 100
+          - dark: red
+            for: 50
+          - press: button
+          - wait: 20
+          - lit: red
+            for: 50
+  - id: short-handlers
+    title: Keep handlers short
+    lesson: |
+      While a handler runs, the rest of the program stands still, and so do other interrupts of the same or a lower priority. A handler that waits or prints holds everything up.
+
+      So a handler does only what cannot wait: it takes the data, or notes that something happened. The main loop does the rest:
+
+      ```c
+      static volatile bool pressed;
+
+      static void on_press(uint pin, uint32_t events) {
+          pressed = true;
+      }
+
+      while (true) {
+          if (pressed) {
+              pressed = false;
+              // the long work
+          }
+      }
+      ```
+
+      `pressed` is a **flag**. It has to be `volatile`, because the main loop cannot see that the handler changes it.
+
+      Do not call `sleep_ms`, `printf` or `malloc` in a handler.
+    challenges:
+      - id: heartbeat
+        task: |
+          The green LED flips every 25 ms to show that the system is alive. When the button is pressed, the handler works for 300 ms, and the heartbeat stops. Move the work out of the handler, so that the **green LED keeps its rhythm**. `work_step()` does one of the 30 pieces of the work in 10 ms. Print `done` after the last piece.
+        bench: &beat
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire green GP12 a35
+          - wire black GND a40
+          - button e45
+          - wire blue GP14 a45
+          - wire black GND j47
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static void work_step(void) {
+              busy_wait_us(10000);
+          }
+
+          static void on_press(uint pin, uint32_t events) {
+              (void)pin;
+              (void)events;
+              for (int i = 0; i < 30; i++) {
+                  work_step();
+              }
+              printf("done\n");
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(12);
+              gpio_set_dir(12, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+              gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_press);
+              uint32_t beat = time_us_32();
+
+              while (true) {
+                  if (time_us_32() - beat >= 25000) {
+                      beat += 25000;
+                      gpio_xor_mask(1u << 12);
+                  }
+              }
+          }
+        solution:
+          bench: *beat
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static volatile bool pressed;
+
+            static void work_step(void) {
+                busy_wait_us(10000);
+            }
+
+            static void on_press(uint pin, uint32_t events) {
+                (void)pin;
+                (void)events;
+                pressed = true;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(12);
+                gpio_set_dir(12, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_press);
+                uint32_t beat = time_us_32();
+                int left = 0;
+
+                while (true) {
+                    if (time_us_32() - beat >= 25000) {
+                        beat += 25000;
+                        gpio_xor_mask(1u << 12);
+                    }
+                    if (pressed && left == 0) {
+                        left = 30;
+                    }
+                    if (left > 0) {
+                        work_step();
+                        left--;
+                        if (left == 0) {
+                            pressed = false;
+                            printf("done\n");
+                        }
+                    }
+                }
+            }
+        hints:
+          - Let the handler set a volatile flag and nothing else.
+          - In the main loop, do one piece of the work each time round, not all 30 at once. A counter says how many are left.
+          - The button bounces, so more presses arrive during the work. Clear the flag when the work is done.
+        check:
+          - wait: 50
+          - press: button
+          - pulses: GP12
+            hertz: 20
+          - prints: done
+  - id: race
+    title: A race
+    lesson: |
+      `count++` looks like one step. For the core it is three: read `count` from memory, add 1, write it back.
+
+      If an interrupt comes in after the read and changes `count` too, the main program then writes its old value over that change. One change is lost. This is a **race condition**: the result depends on who gets there first.
+
+      Races are nasty because they are rare. The program works for hours, then a count is wrong.
+
+      `volatile` does not help. It makes sure that each read and write happens, not that they stay together.
+
+      The cure is a **critical section**: no interrupt may come in between.
+
+      ```c
+      #include "hardware/sync.h"
+
+      uint32_t saved = save_and_disable_interrupts();
+      count++;
+      restore_interrupts(saved);
+      ```
+
+      Restore what was there before, and do not simply switch interrupts on: they may have been off for a reason. Keep the section as short as you can, because it adds to the latency of every interrupt.
+    challenges:
+      - id: lost-counts
+        task: |
+          Both a timer interrupt and the main loop add to `count`. The interrupt comes every 50 microseconds, the main loop adds 50000. At the end the program prints how many additions got **lost**. Protect the shared variable, so that it prints `lost 0`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/sync.h"
+
+          static volatile int count;      // everything that both have added
+          static volatile int from_timer; // how often the handler added 1
+
+          static bool on_timer(repeating_timer_t *timer) {
+              (void)timer;
+              count++;
+              from_timer++;
+              return true;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              repeating_timer_t timer;
+              add_repeating_timer_us(-50, on_timer, NULL, &timer);
+
+              for (int i = 0; i < 50000; i++) {
+                  count++;
+              }
+              cancel_repeating_timer(&timer);
+              printf("lost %d\n", 50000 + from_timer - count);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/sync.h"
+
+            static volatile int count;      // everything that both have added
+            static volatile int from_timer; // how often the handler added 1
+
+            static bool on_timer(repeating_timer_t *timer) {
+                (void)timer;
+                count++;
+                from_timer++;
+                return true;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                repeating_timer_t timer;
+                add_repeating_timer_us(-50, on_timer, NULL, &timer);
+
+                for (int i = 0; i < 50000; i++) {
+                    uint32_t saved = save_and_disable_interrupts();
+                    count++;
+                    restore_interrupts(saved);
+                }
+                cancel_repeating_timer(&timer);
+                printf("lost %d\n", 50000 + from_timer - count);
+
+                while (true) {
+                }
+            }
+        hints:
+          - Which variable do both the handler and the main loop change?
+          - Switch interrupts off before count++ in the main loop, and restore them right after it.
+        check:
+          - prints: lost 0
+      - id: torn-time
+        task: |
+          The handler counts `clock.seconds` up to 59, then sets it to 0 and adds a minute. The main loop reads both fields, and sometimes gets the new minute with the old second, or the other way round. It counts these **torn** reads. Copy the struct in a critical section, so that it prints `torn 0`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/sync.h"
+
+          typedef struct {
+              int minutes;
+              int seconds;
+          } clock_time_t;
+
+          static volatile clock_time_t clock = {0, 0};
+
+          // Runs far faster than a real second, so that you do not have to wait.
+          static bool on_second(repeating_timer_t *timer) {
+              (void)timer;
+              clock.seconds++;
+              if (clock.seconds == 60) {
+                  clock.seconds = 0;
+                  clock.minutes++;
+              }
+              return true;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              repeating_timer_t timer;
+              add_repeating_timer_us(-47, on_second, NULL, &timer);
+              int torn = 0;
+              int last = 0;
+
+              while (last < 60 * 100) {
+                  clock_time_t now;
+                  now.minutes = clock.minutes;
+                  now.seconds = clock.seconds;
+
+                  int total = now.minutes * 60 + now.seconds;
+                  if (total < last) {
+                      torn++;   // time went backwards
+                  }
+                  last = total;
+              }
+              printf("torn %d\n", torn);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/sync.h"
+
+            typedef struct {
+                int minutes;
+                int seconds;
+            } clock_time_t;
+
+            static volatile clock_time_t clock = {0, 0};
+
+            // Runs far faster than a real second, so that you do not have to wait.
+            static bool on_second(repeating_timer_t *timer) {
+                (void)timer;
+                clock.seconds++;
+                if (clock.seconds == 60) {
+                    clock.seconds = 0;
+                    clock.minutes++;
+                }
+                return true;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                repeating_timer_t timer;
+                add_repeating_timer_us(-47, on_second, NULL, &timer);
+                int torn = 0;
+                int last = 0;
+
+                while (last < 60 * 100) {
+                    clock_time_t now;
+                    uint32_t saved = save_and_disable_interrupts();
+                    now.minutes = clock.minutes;
+                    now.seconds = clock.seconds;
+                    restore_interrupts(saved);
+
+                    int total = now.minutes * 60 + now.seconds;
+                    if (total < last) {
+                        torn++;   // time went backwards
+                    }
+                    last = total;
+                }
+                printf("torn %d\n", torn);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The two reads have to belong together. An interrupt between them mixes old and new.
+          - Do the sum and the comparison after restore_interrupts. Only the two reads need protection.
+        check:
+          - prints: torn 0
+  - id: own-handler
+    title: A handler from scratch
+    lesson: |
+      The GPIO callback hides two duties that every handler has. You see them when you write one for another interrupt.
+
+      Each interrupt has a number. For the PWM counters it is `PWM_IRQ_WRAP`, and it comes each time a counter wraps. You put your function into the vector table and switch the interrupt on:
+
+      ```c
+      #include "hardware/irq.h"
+
+      irq_set_exclusive_handler(PWM_IRQ_WRAP, on_wrap);
+      irq_set_enabled(PWM_IRQ_WRAP, true);
+      ```
+
+      The duties are:
+
+      1. **Switch it on in both places**: in the block that makes it, here with `pwm_set_irq_enabled`, and in the core's interrupt controller, called the **NVIC**, with `irq_set_enabled`.
+      2. **Acknowledge it.** The block goes on asking until you tell it that you have seen the interrupt. If you forget that, the handler is called again as soon as it returns, for ever. The main program never gets another turn, and it looks as if it had crashed.
+    challenges:
+      - id: acknowledge
+        task: |
+          The PWM counter wraps **1000 times a second**, and the handler counts the wraps. The main loop should print how long 100 wraps took, about 100 ms. Find what the handler forgets. `pwm_clear_irq(slice)` acknowledges the interrupt.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/irq.h"
+          #include "hardware/pwm.h"
+
+          #define SLICE 0
+
+          static volatile uint32_t wraps;
+
+          static void on_wrap(void) {
+              wraps++;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              pwm_set_clkdiv(SLICE, 24);
+              pwm_set_wrap(SLICE, 999);
+              pwm_set_irq_enabled(SLICE, true);
+              irq_set_exclusive_handler(PWM_IRQ_WRAP, on_wrap);
+              irq_set_enabled(PWM_IRQ_WRAP, true);
+              uint32_t start = time_us_32();
+              pwm_set_enabled(SLICE, true);
+
+              while (wraps < 100) {
+              }
+              uint32_t ms = (time_us_32() - start) / 1000;
+              printf("100 wraps in %u ms\n", ms);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/irq.h"
+            #include "hardware/pwm.h"
+
+            #define SLICE 0
+
+            static volatile uint32_t wraps;
+
+            static void on_wrap(void) {
+                pwm_clear_irq(SLICE);
+                wraps++;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                pwm_set_clkdiv(SLICE, 24);
+                pwm_set_wrap(SLICE, 999);
+                pwm_set_irq_enabled(SLICE, true);
+                irq_set_exclusive_handler(PWM_IRQ_WRAP, on_wrap);
+                irq_set_enabled(PWM_IRQ_WRAP, true);
+                uint32_t start = time_us_32();
+                pwm_set_enabled(SLICE, true);
+
+                while (wraps < 100) {
+                }
+                uint32_t ms = (time_us_32() - start) / 1000;
+                printf("100 wraps in %u ms\n", ms);
+
+                while (true) {
+                }
+            }
+        hints:
+          - Press Debug, then Pause a few times. The program is always in or around the handler.
+          - "The first line of the handler should be pwm_clear_irq(SLICE);"
+        check:
+          - prints: 100 wraps in *
+            between: [97, 102]

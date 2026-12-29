@@ -1,0 +1,336 @@
+number: 17
+phase: 4
+title: SPI
+summary: Modes, chip select, speed, and reading an accelerometer.
+steps:
+  - id: spi-modes
+    title: Four wires and a mode
+    lesson: |
+      **SPI** is faster than I2C and simpler, and it needs more wires:
+
+      - **SCK**: the clock, from the controller;
+      - **MOSI**: data from the controller to the chip. The SDK calls it TX;
+      - **MISO**: data from the chip to the controller, or RX;
+      - **CS**, chip select: low while you talk to this chip. Each chip needs one of its own.
+
+      There are no addresses and no ACK. With each clock pulse one bit goes each way at the same time, so to read a byte you also send one.
+
+      Both sides have to agree on the clock. **CPOL** says whether it rests low (0) or high (1). **CPHA** says whether the bits are read on the first edge (0) or on the second one (1). Together they make four **modes**. The datasheet of the chip says which one it wants. For this accelerometer, an **ADXL345**, both are 1, which is mode 3.
+
+      ```c
+      spi_init(spi0, 1000 * 1000);                                 // 1 MHz
+      spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+      ```
+
+      In the wrong mode everything moves by one bit. You get numbers that look almost right, such as twice or half of what you expect.
+
+      Many chips have a register with a fixed value, to prove that the bus works. In the ADXL345 it is register 0, with the value `0xE5`. To read, send the register's number with **bit 7 set**, then one more byte.
+    challenges:
+      - id: who-are-you
+        task: |
+          The program reads the identity register and prints something else than `0xe5`. Everything is wired correctly. Set the bus to the **mode** that the chip needs.
+        bench: &accel
+          - accelerometer a40
+          - wire black GND b40
+          - wire red 3V3 b41
+          - wire yellow GP17 b42
+          - wire green GP16 b45
+          - wire blue GP19 b46
+          - wire orange GP18 b47
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/spi.h"
+
+          #define CS 17
+
+          int main(void) {
+              stdio_init_all();
+              spi_init(spi0, 1000 * 1000);
+              gpio_set_function(16, GPIO_FUNC_SPI);   // MISO
+              gpio_set_function(18, GPIO_FUNC_SPI);   // SCK
+              gpio_set_function(19, GPIO_FUNC_SPI);   // MOSI
+              gpio_init(CS);
+              gpio_put(CS, 1);
+              gpio_set_dir(CS, GPIO_OUT);
+
+              uint8_t out[2] = {0x80 | 0x00, 0};
+              uint8_t in[2];
+              gpio_put(CS, 0);
+              spi_write_read_blocking(spi0, out, in, 2);
+              gpio_put(CS, 1);
+              printf("0x%02x\n", in[1]);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *accel
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/spi.h"
+
+            #define CS 17
+
+            int main(void) {
+                stdio_init_all();
+                spi_init(spi0, 1000 * 1000);
+                spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+                gpio_set_function(16, GPIO_FUNC_SPI);   // MISO
+                gpio_set_function(18, GPIO_FUNC_SPI);   // SCK
+                gpio_set_function(19, GPIO_FUNC_SPI);   // MOSI
+                gpio_init(CS);
+                gpio_put(CS, 1);
+                gpio_set_dir(CS, GPIO_OUT);
+
+                uint8_t out[2] = {0x80 | 0x00, 0};
+                uint8_t in[2];
+                gpio_put(CS, 0);
+                spi_write_read_blocking(spi0, out, in, 2);
+                gpio_put(CS, 1);
+                printf("0x%02x\n", in[1]);
+
+                while (true) {
+                }
+            }
+        hints:
+          - After spi_init the bus is in mode 0. The lesson shows the function that changes it.
+          - "spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST); goes right after spi_init."
+        check:
+          - prints: "0xe5"
+  - id: chip-select
+    title: Chip select frames the message
+    lesson: |
+      The chip needs to know where a message starts. That is the job of **CS**:
+
+      - when CS goes **low**, a new message starts, and the first byte is a command;
+      - all bytes until CS goes high belong to it;
+      - when CS goes **high**, the message is over. The next byte is a command again.
+
+      So the command and its data have to go in **one** message. If CS goes high in between, the chip forgets the command, and takes the first byte of the data for a new one.
+
+      The rule for this chip's command byte:
+
+      | Bit 7 | Bit 6 | Bits 5:0 |
+      |---|---|---|
+      | 1 to read, 0 to write | 1 to go on to the next register after each byte | register |
+
+      Between two messages CS has to be high for a moment, here at least 150 nanoseconds.
+    challenges:
+      - id: one-message
+        task: |
+          `write_register` switches the measurement on: it writes 8 into register `0x2D`. `read_register` reads it back, and should give `8`. Both raise CS too early. Repair them.
+        bench: *accel
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/spi.h"
+
+          #define CS 17
+
+          static void send(uint8_t byte) {
+              gpio_put(CS, 0);
+              spi_write_blocking(spi0, &byte, 1);
+              gpio_put(CS, 1);
+          }
+
+          static void write_register(uint8_t reg, uint8_t value) {
+              send(reg);
+              send(value);
+          }
+
+          static uint8_t read_register(uint8_t reg) {
+              uint8_t value;
+              send(0x80 | reg);
+              gpio_put(CS, 0);
+              spi_read_blocking(spi0, 0, &value, 1);
+              gpio_put(CS, 1);
+              return value;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              spi_init(spi0, 1000 * 1000);
+              spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+              gpio_set_function(16, GPIO_FUNC_SPI);
+              gpio_set_function(18, GPIO_FUNC_SPI);
+              gpio_set_function(19, GPIO_FUNC_SPI);
+              gpio_init(CS);
+              gpio_put(CS, 1);
+              gpio_set_dir(CS, GPIO_OUT);
+
+              write_register(0x2D, 8);
+              printf("%d\n", read_register(0x2D));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *accel
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/spi.h"
+
+            #define CS 17
+
+            static void write_register(uint8_t reg, uint8_t value) {
+                uint8_t message[2] = {reg, value};
+                gpio_put(CS, 0);
+                spi_write_blocking(spi0, message, 2);
+                gpio_put(CS, 1);
+            }
+
+            static uint8_t read_register(uint8_t reg) {
+                uint8_t command = 0x80 | reg;
+                uint8_t value;
+                gpio_put(CS, 0);
+                spi_write_blocking(spi0, &command, 1);
+                spi_read_blocking(spi0, 0, &value, 1);
+                gpio_put(CS, 1);
+                return value;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                spi_init(spi0, 1000 * 1000);
+                spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+                gpio_set_function(16, GPIO_FUNC_SPI);
+                gpio_set_function(18, GPIO_FUNC_SPI);
+                gpio_set_function(19, GPIO_FUNC_SPI);
+                gpio_init(CS);
+                gpio_put(CS, 1);
+                gpio_set_dir(CS, GPIO_OUT);
+
+                write_register(0x2D, 8);
+                printf("%d\n", read_register(0x2D));
+
+                while (true) {
+                }
+            }
+        hints:
+          - Put CS low once, send both bytes, and put CS high once.
+          - To write, send an array of two bytes with one call of spi_write_blocking.
+        check:
+          - prints: "8"
+  - id: read-tilt
+    title: Which way is down
+    lesson: |
+      An **accelerometer** feels every push, and gravity too. At rest it shows 1 g straight up. Lean it, and part of that moves to the other axes. That is how a phone knows which way to turn its screen.
+
+      The ADXL345 keeps its three axes in registers `0x32` to `0x37`: X, Y and Z, each with two bytes, and here the **lower byte comes first**. In I2C's temperature sensor it was the other way round. This order is called **endianness**, and the datasheet always says which one it is.
+
+      After a reset it measures up to 2 g, and one g is **256** steps.
+
+      To get all six bytes from the same moment, read them in one message. Send `0x80 | 0x40 | 0x32`: read, go on to the next register, start at `0x32`.
+
+      Before that, bit 3 of register `0x2D` has to be 1. The chip sleeps after it gets power.
+    challenges:
+      - id: milli-g
+        task: |
+          Each `r` should print the X axis in **thousandths of a g**. `read_axes` reads the six bytes. Turn the first two into a signed number, and scale it: 256 steps are 1000. Lean the sensor with its sliders in the list to try it.
+        bench: *accel
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/spi.h"
+
+          #define CS 17
+
+          static void write_register(uint8_t reg, uint8_t value) {
+              uint8_t message[2] = {reg, value};
+              gpio_put(CS, 0);
+              spi_write_blocking(spi0, message, 2);
+              gpio_put(CS, 1);
+          }
+
+          static void read_axes(uint8_t data[6]) {
+              uint8_t command = 0x80 | 0x40 | 0x32;
+              gpio_put(CS, 0);
+              spi_write_blocking(spi0, &command, 1);
+              spi_read_blocking(spi0, 0, data, 6);
+              gpio_put(CS, 1);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              spi_init(spi0, 1000 * 1000);
+              spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+              gpio_set_function(16, GPIO_FUNC_SPI);
+              gpio_set_function(18, GPIO_FUNC_SPI);
+              gpio_set_function(19, GPIO_FUNC_SPI);
+              gpio_init(CS);
+              gpio_put(CS, 1);
+              gpio_set_dir(CS, GPIO_OUT);
+              write_register(0x2D, 8);
+
+              while (true) {
+                  if (getchar() == 'r') {
+                      uint8_t data[6];
+                      read_axes(data);
+                      int x = data[0];
+                      printf("%d\n", x);
+                  }
+              }
+          }
+        solution:
+          bench: *accel
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/spi.h"
+
+            #define CS 17
+
+            static void write_register(uint8_t reg, uint8_t value) {
+                uint8_t message[2] = {reg, value};
+                gpio_put(CS, 0);
+                spi_write_blocking(spi0, message, 2);
+                gpio_put(CS, 1);
+            }
+
+            static void read_axes(uint8_t data[6]) {
+                uint8_t command = 0x80 | 0x40 | 0x32;
+                gpio_put(CS, 0);
+                spi_write_blocking(spi0, &command, 1);
+                spi_read_blocking(spi0, 0, data, 6);
+                gpio_put(CS, 1);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                spi_init(spi0, 1000 * 1000);
+                spi_set_format(spi0, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+                gpio_set_function(16, GPIO_FUNC_SPI);
+                gpio_set_function(18, GPIO_FUNC_SPI);
+                gpio_set_function(19, GPIO_FUNC_SPI);
+                gpio_init(CS);
+                gpio_put(CS, 1);
+                gpio_set_dir(CS, GPIO_OUT);
+                write_register(0x2D, 8);
+
+                while (true) {
+                    if (getchar() == 'r') {
+                        uint8_t data[6];
+                        read_axes(data);
+                        int16_t x = data[0] | (data[1] << 8);
+                        printf("%d\n", x * 1000 / 256);
+                    }
+                }
+            }
+        hints:
+          - The lower byte comes first, so data[1] is the one to shift.
+          - Put the result in an int16_t, so that a lean to the left gives a negative number. Then multiply by 1000 and divide by 256.
+        check:
+          - wait: 20
+          - tilt: [15, 0]
+          - wait: 5
+          - send: r
+          - prints: "*"
+            between: [245, 270]
+          - tilt: [-10, 5]
+          - wait: 5
+          - send: r
+          - prints: "*"
+            between: [-185, -160]

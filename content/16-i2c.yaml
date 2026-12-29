@@ -1,0 +1,352 @@
+number: 16
+phase: 4
+title: I2C
+summary: Addresses, pull-ups, ACK, reading a sensor, and a bus that does not answer.
+steps:
+  - id: find-the-address
+    title: Two wires for many chips
+    lesson: |
+      **I2C** connects many chips with two wires:
+
+      - **SDA** carries the data;
+      - **SCL** carries the clock, which says when each bit is valid.
+
+      One side is in charge, the **controller**. That is your Pico. Each other chip has an **address** of 7 bits. The controller starts by sending an address, and only the chip with that address answers: it pulls SDA low for one clock pulse. This is called an **ACK**, short for acknowledge. After every byte the receiver gives one.
+
+      If nobody pulls the line low, that is a **NACK**: no such chip, or it does not want any more.
+
+      ```c
+      #include "hardware/i2c.h"
+
+      i2c_init(i2c0, 100 * 1000);              // 100 kHz
+      gpio_set_function(4, GPIO_FUNC_I2C);     // SDA
+      gpio_set_function(5, GPIO_FUNC_I2C);     // SCL
+
+      uint8_t byte;
+      int result = i2c_read_blocking(i2c0, address, &byte, 1, false);
+      ```
+
+      The result is the number of bytes that were read, or a negative number when nobody answered.
+
+      The first thing to do with a new bus is a **scan**: try every address, and see who is there.
+    challenges:
+      - id: scan
+        task: |
+          A temperature sensor is on the bus, with its address unknown. Try all addresses from `0x08` to `0x77` and print the one that answers, such as `found 0x3c`. The loop is there; the attempt to read is missing.
+        bench: &sensor
+          - thermometer a40
+          - wire red 3V3 b40
+          - wire black GND b41
+          - wire yellow GP5 b42
+          - wire blue GP4 b43
+          - resistor 4700 c42 c46
+          - resistor 4700 c43 c47
+          - wire red b46 b47
+          - wire red c40 d46
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          int main(void) {
+              stdio_init_all();
+              i2c_init(i2c0, 100 * 1000);
+              gpio_set_function(4, GPIO_FUNC_I2C);
+              gpio_set_function(5, GPIO_FUNC_I2C);
+
+              for (int address = 0x08; address <= 0x77; address++) {
+                  int result = -1;   // Try to read one byte here.
+                  if (result >= 0) {
+                      printf("found 0x%02x\n", address);
+                  }
+              }
+              printf("scan done\n");
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *sensor
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            int main(void) {
+                stdio_init_all();
+                i2c_init(i2c0, 100 * 1000);
+                gpio_set_function(4, GPIO_FUNC_I2C);
+                gpio_set_function(5, GPIO_FUNC_I2C);
+
+                for (int address = 0x08; address <= 0x77; address++) {
+                    uint8_t byte;
+                    int result = i2c_read_blocking(i2c0, address, &byte, 1, false);
+                    if (result >= 0) {
+                        printf("found 0x%02x\n", address);
+                    }
+                }
+                printf("scan done\n");
+
+                while (true) {
+                }
+            }
+        hints:
+          - Declare a uint8_t for the byte, and give its address to i2c_read_blocking.
+          - "int result = i2c_read_blocking(i2c0, address, &byte, 1, false);"
+        check:
+          - prints: found 0x48
+          - prints: scan done
+  - id: bus-pull-ups
+    title: Who pulls the lines up
+    lesson: |
+      Chips on an I2C bus never drive a line high. They only pull it low, or let go. That way two chips can use the same wire without a short, and both the controller and a sensor can pull it down.
+
+      Something else has to bring the line back up: a **pull-up resistor** on each of the two lines, to 3.3 V. Without them the lines never go high, and nothing works.
+
+      The value is a compromise. The wire and the chips' pins act like a small capacitor, and the resistor has to charge it for each bit:
+
+      - too large, and the line rises too slowly for the speed of the bus;
+      - too small, and the chips cannot pull it properly low.
+
+      **4.7 kΩ** is a good start for short wires. The Pico's own pull-ups have about 50 to 80 kΩ, which is weak. They may do for a short wire at a low speed.
+
+      Many sensor boards have pull-ups on them already. This one has none.
+    challenges:
+      - id: add-pull-ups
+        task: |
+          The program scans the bus correctly, but nobody answers, and the bench tells you why. Add a **4.7 kΩ** resistor from each line to 3.3 V: SCL is in row 42, SDA in row 43. The rail `top+` has 3.3 V.
+        bench: &bare
+          - thermometer a40
+          - wire red 3V3 top+1
+          - wire red top+30 b40
+          - wire black GND b41
+          - wire yellow GP5 b42
+          - wire blue GP4 b43
+        code: &scan |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          int main(void) {
+              stdio_init_all();
+              i2c_init(i2c0, 100 * 1000);
+              gpio_set_function(4, GPIO_FUNC_I2C);
+              gpio_set_function(5, GPIO_FUNC_I2C);
+
+              while (true) {
+                  uint8_t byte;
+                  if (i2c_read_blocking(i2c0, 0x48, &byte, 1, false) == 1) {
+                      printf("the sensor answers\n");
+                  } else {
+                      printf("nobody answers\n");
+                  }
+                  sleep_ms(200);
+              }
+          }
+        solution:
+          bench:
+            - thermometer a40
+            - wire red 3V3 top+1
+            - wire red top+30 b40
+            - wire black GND b41
+            - wire yellow GP5 b42
+            - wire blue GP4 b43
+            - resistor 4700 c42 c46
+            - resistor 4700 c43 c48
+            - wire red top+35 b46
+            - wire red top+36 b48
+          code: *scan
+        hints:
+          - One resistor goes from c42 to an empty row, the other from c43 to another empty row.
+          - Join both empty rows to the rail top+ with wires.
+        check:
+          - prints: the sensor answers
+          - prints: the sensor answers
+  - id: read-temperature
+    title: Read the sensor
+    lesson: |
+      Most I2C chips hold a list of registers. You first write the number of the register that you want, and then read.
+
+      This sensor is a **TMP102**. Its datasheet says that register 0 holds the temperature in **two bytes, the higher one first**. The number has 12 bits and sits at the top of the 16, and one step is **0.0625 °C**, a sixteenth of a degree.
+
+      ```c
+      uint8_t reg = 0;
+      uint8_t data[2];
+      i2c_write_blocking(i2c0, 0x48, &reg, 1, true);
+      i2c_read_blocking(i2c0, 0x48, data, 2, false);
+      ```
+
+      The last argument, `true`, keeps the bus: no other controller can come in between the write and the read. This is a **repeated start**.
+
+      Now put the bytes together:
+
+      ```c
+      int16_t raw = (data[0] << 8) | data[1];
+      ```
+
+      `int16_t` matters. Below 0 °C the highest bit is 1, and a signed type makes the number negative. `raw >> 4` then moves it down to the 12 bits that count.
+    challenges:
+      - id: degrees
+        task: |
+          Each `r` prints the temperature in **hundredths of a degree**, so 21.50 °C is `2150`. The bus is read already. Turn the two bytes into the number.
+        bench: *sensor
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          #define SENSOR 0x48
+
+          static int to_centidegrees(const uint8_t data[2]) {
+              return data[0];
+          }
+
+          int main(void) {
+              stdio_init_all();
+              i2c_init(i2c0, 100 * 1000);
+              gpio_set_function(4, GPIO_FUNC_I2C);
+              gpio_set_function(5, GPIO_FUNC_I2C);
+              const uint8_t cold[2] = {0xE7, 0x00};
+              printf("test %d\n", to_centidegrees(cold));   // -25 degrees
+
+              while (true) {
+                  if (getchar() == 'r') {
+                      uint8_t reg = 0;
+                      uint8_t data[2];
+                      i2c_write_blocking(i2c0, SENSOR, &reg, 1, true);
+                      i2c_read_blocking(i2c0, SENSOR, data, 2, false);
+                      printf("%d\n", to_centidegrees(data));
+                  }
+              }
+          }
+        solution:
+          bench: *sensor
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            #define SENSOR 0x48
+
+            static int to_centidegrees(const uint8_t data[2]) {
+                int16_t raw = (data[0] << 8) | data[1];
+                return (raw >> 4) * 100 / 16;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                i2c_init(i2c0, 100 * 1000);
+                gpio_set_function(4, GPIO_FUNC_I2C);
+                gpio_set_function(5, GPIO_FUNC_I2C);
+                const uint8_t cold[2] = {0xE7, 0x00};
+                printf("test %d\n", to_centidegrees(cold));   // -25 degrees
+
+                while (true) {
+                    if (getchar() == 'r') {
+                        uint8_t reg = 0;
+                        uint8_t data[2];
+                        i2c_write_blocking(i2c0, SENSOR, &reg, 1, true);
+                        i2c_read_blocking(i2c0, SENSOR, data, 2, false);
+                        printf("%d\n", to_centidegrees(data));
+                    }
+                }
+            }
+        hints:
+          - Join the bytes in an int16_t, with data[0] on top.
+          - One step is 1/16 of a degree. In hundredths of a degree that is 100 / 16, so multiply by 100 first.
+        check:
+          - prints: test -2500
+          - send: r
+          - prints: "*"
+            between: [2080, 2120]
+          - press: thermometer
+          - wait: 1200
+          - send: r
+          - prints: "*"
+            between: [2200, 3300]
+  - id: no-answer
+    title: When nobody answers
+    lesson: |
+      A sensor can be unplugged, broken or busy. If your program ignores that, it goes on with whatever was in the variable before, and shows a temperature that nobody measured.
+
+      Every I2C function tells you how it went. Look at it each time:
+
+      ```c
+      int result = i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000);
+      if (result != 2) {
+          // no temperature this time
+      }
+      ```
+
+      The functions with `blocking` in their name wait for as long as it takes. If a chip holds the clock line down for ever, so does your program. Those with **`timeout_us`** give up after a time that you choose. Use them in anything that has to go on running.
+
+      Then decide what the device should do without the sensor: say so, try again later, and keep everything else going.
+    challenges:
+      - id: handle-failure
+        task: |
+          On this bench the sensor has no power, as if a wire had come off. The program prints a temperature anyway. Make it print `no sensor` in place of a number whenever the write or the read fails.
+        bench: &unplugged
+          - thermometer a40
+          - wire black GND b41
+          - wire yellow GP5 b42
+          - wire blue GP4 b43
+          - resistor 4700 c42 c46
+          - resistor 4700 c43 c47
+          - wire red b46 b47
+          - wire red 3V3 d46
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          #define SENSOR 0x48
+
+          int main(void) {
+              stdio_init_all();
+              i2c_init(i2c0, 100 * 1000);
+              gpio_set_function(4, GPIO_FUNC_I2C);
+              gpio_set_function(5, GPIO_FUNC_I2C);
+
+              while (true) {
+                  uint8_t reg = 0;
+                  uint8_t data[2] = {25, 0};
+                  i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000);
+                  i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000);
+                  printf("%d degrees\n", data[0]);
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench: *unplugged
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            #define SENSOR 0x48
+
+            int main(void) {
+                stdio_init_all();
+                i2c_init(i2c0, 100 * 1000);
+                gpio_set_function(4, GPIO_FUNC_I2C);
+                gpio_set_function(5, GPIO_FUNC_I2C);
+
+                while (true) {
+                    uint8_t reg = 0;
+                    uint8_t data[2];
+                    if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                        i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                        printf("no sensor\n");
+                    } else {
+                        printf("%d degrees\n", data[0]);
+                    }
+                    sleep_ms(100);
+                }
+            }
+        hints:
+          - The write should return 1, and the read 2. Anything else means that it failed.
+          - "|| means or. Put both conditions into one if."
+        check:
+          - prints: no sensor
+          - prints: no sensor
+          - prints: no sensor

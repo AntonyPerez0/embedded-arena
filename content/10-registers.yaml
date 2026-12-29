@@ -1,0 +1,379 @@
+number: 10
+phase: 3
+title: Registers
+summary: Memory-mapped I/O, volatile, reading a datasheet page, and a blink with no SDK.
+steps:
+  - id: memory-mapped
+    title: An address that is a light
+    lesson: |
+      So far, functions such as `gpio_put` moved the pins. Now you look at what they do inside.
+
+      The chip's hardware is controlled through **registers**: 32-bit numbers at fixed addresses. They look like memory, but writing to one makes something happen. This is called **memory-mapped I/O**.
+
+      The pins of this chip have a block of registers called **SIO**, which starts at address `0xD0000000`. One of them, `GPIO_OUT_SET`, is `0x014` bytes further on. Every 1 bit that you write there drives the pin with that number high. Bits that are 0 change nothing.
+
+      To write to an address in C, you turn the number into a pointer and store through it:
+
+      ```c
+      *(volatile uint32_t *)0xD0000014 = 1u << 3;   // GP3 high
+      ```
+
+      Read it from the right: take the number, treat it as the address of a `uint32_t`, and put a value there. The next step explains `volatile`. The `u` after the 1 makes it unsigned, which is the right type for bits.
+
+      A name makes it easier to read. Datasheets give a **base** address for a block and an **offset** for each register:
+
+      ```c
+      #define SIO_BASE     0xD0000000
+      #define GPIO_OUT_SET (*(volatile uint32_t *)(SIO_BASE + 0x014))
+      ```
+    challenges:
+      - id: set-a-bit
+        task: |
+          The LED is on GP15, which is an output already. Light it by writing to `GPIO_OUT_SET`. Do it without `gpio_put`.
+        bench: &led
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          #define GPIO_OUT_SET (*(volatile uint32_t *)(0xD0000000 + 0x014))
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              // Write to GPIO_OUT_SET here.
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            #define GPIO_OUT_SET (*(volatile uint32_t *)(0xD0000000 + 0x014))
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                GPIO_OUT_SET = 1u << 15;
+
+                while (true) {
+                }
+            }
+        hints:
+          - Bit 15 belongs to GP15. A 1 that is shifted left by 15 places has only that bit set.
+          - "GPIO_OUT_SET = 1u << 15;"
+        check:
+          - wait: 20
+          - lit: red
+            mA: [3, 6]
+            for: 100
+  - id: volatile
+    title: volatile
+    lesson: |
+      The compiler makes your program fast by leaving out work that seems useless. If a loop reads the same address again and again, and nothing in the loop writes there, it reads once and keeps the answer.
+
+      For ordinary memory that is correct. For a register it is wrong: the hardware changes it behind the program's back.
+
+      **`volatile`** tells the compiler that a value can change at any time. Every read in your source then really reads, and every write really writes, in the order that you wrote them.
+
+      Use it for:
+
+      - every register;
+      - a variable that an interrupt changes, which you will meet soon.
+
+      A program without a needed `volatile` often works while you test it, and stops working when the compiler optimizes more. In this course **Run** and **Check** optimize the code, and **Debug** does not. So a missing `volatile` can hide under Debug.
+    challenges:
+      - id: missing-volatile
+        task: |
+          The program waits until the button on **GP14** pulls the pin low, then lights the LED. It reads the pins through `GPIO_IN`, at offset `0x004`. Press the button: nothing happens. Find out what is missing in the definition of `GPIO_IN`.
+        bench: &button
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          #define GPIO_IN (*(uint32_t *)(0xD0000000 + 0x004))
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+              sleep_ms(5);
+
+              while (GPIO_IN & (1u << 14)) {
+                  // wait for the button
+              }
+              gpio_put(15, 1);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *button
+          code: |
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            #define GPIO_IN (*(volatile uint32_t *)(0xD0000000 + 0x004))
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                sleep_ms(5);
+
+                while (GPIO_IN & (1u << 14)) {
+                    // wait for the button
+                }
+                gpio_put(15, 1);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The compiler sees a loop that changes nothing, so it reads the pin only once.
+          - "#define GPIO_IN (*(volatile uint32_t *)(0xD0000000 + 0x004))"
+        check:
+          - wait: 50
+          - dark: red
+            for: 50
+          - press: button
+          - wait: 30
+          - lit: red
+            for: 50
+  - id: datasheet-page
+    title: Read a datasheet page
+    lesson: |
+      A datasheet describes each register with its offset and its **fields**: groups of bits with a meaning. This is what the RP2040 datasheet says, in short, about the register that decides what a pin is connected to.
+
+      **IO_BANK0**, base address `0x40014000`. Register `GPIOn_CTRL`, at offset `0x004 + 8 × n` for pin n:
+
+      | Bits | Field | Meaning |
+      |---|---|---|
+      | 4:0 | FUNCSEL | 1 SPI, 2 UART, 3 I2C, 4 PWM, 5 SIO, 6 PIO0, 7 PIO1, 31 nothing |
+
+      "4:0" means bits 4 down to 0, so FUNCSEL is a 5-bit number. After a reset it is 31, and the pin is connected to nothing.
+
+      Before `gpio_put` can move a pin, two things have to be done, and `gpio_init` and `gpio_set_dir` do them:
+
+      1. connect the pin to SIO: write 5 into FUNCSEL;
+      2. switch its output on: set its bit in **SIO**'s `GPIO_OE_SET`, at offset `0x024`. OE is short for output enable.
+
+      To see registers by name while a program runs, press **Debug**, then **Pause**, and open **Peripherals**. Choose IO_BANK0 and look for `GPIO15_CTRL`.
+    challenges:
+      - id: without-gpio-init
+        task: |
+          Light the LED on **GP15** with registers only. Work out the address of `GPIO15_CTRL`, connect the pin to SIO, switch its output on, and set it high.
+        bench: *led
+        code: |
+          #include <stdint.h>
+
+          #define REG(address) (*(volatile uint32_t *)(address))
+
+          #define IO_BANK0_BASE 0x40014000
+          #define SIO_BASE      0xD0000000
+
+          int main(void) {
+              REG(SIO_BASE + 0x014) = 1u << 15;   // GPIO_OUT_SET
+
+              while (1) {
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include <stdint.h>
+
+            #define REG(address) (*(volatile uint32_t *)(address))
+
+            #define IO_BANK0_BASE 0x40014000
+            #define SIO_BASE      0xD0000000
+
+            int main(void) {
+                REG(IO_BANK0_BASE + 0x004 + 8 * 15) = 5;   // GPIO15_CTRL: SIO
+                REG(SIO_BASE + 0x024) = 1u << 15;          // GPIO_OE_SET
+                REG(SIO_BASE + 0x014) = 1u << 15;          // GPIO_OUT_SET
+
+                while (1) {
+                }
+            }
+        hints:
+          - "The offset of GPIO15_CTRL is 0x004 + 8 * 15. C can do that sum for you."
+          - "REG(IO_BANK0_BASE + 0x004 + 8 * 15) = 5; connects the pin."
+          - "REG(SIO_BASE + 0x024) = 1u << 15; switches the output on."
+        check:
+          - wait: 20
+          - lit: red
+            mA: [3, 6]
+            for: 100
+  - id: no-sdk-blink
+    title: Blink with no SDK
+    lesson: |
+      Two more registers give you a whole program without the SDK.
+
+      `GPIO_OUT_XOR` in SIO, at offset `0x01C`, flips every pin whose bit is 1.
+
+      The **TIMER** block counts microseconds since the chip started. Its base address is `0x40054000`, and `TIMERAWL`, at offset `0x028`, is the lower 32 bits of the count. You wait by watching it:
+
+      ```c
+      uint32_t start = TIMERAWL;
+      while (TIMERAWL - start < 1000) {   // 1 ms
+      }
+      ```
+
+      The count goes back to 0 about every 71 minutes. The subtraction still gives the right answer then, because unsigned numbers wrap around too. Comparing with `TIMERAWL < start + 1000` would fail at that moment.
+
+      The small amount of code that runs before `main`, called **start-up code**, is still there. It sets up the clock and the variables.
+    challenges:
+      - id: bare-blink
+        task: |
+          Make the LED on GP15 blink: **200 ms on, 200 ms off**. Use registers only.
+        bench: *led
+        code: |
+          #include <stdint.h>
+
+          #define REG(address) (*(volatile uint32_t *)(address))
+
+          #define GPIO15_CTRL  REG(0x40014000 + 0x004 + 8 * 15)
+          #define GPIO_OE_SET  REG(0xD0000000 + 0x024)
+          #define GPIO_OUT_XOR REG(0xD0000000 + 0x01C)
+          #define TIMERAWL     REG(0x40054000 + 0x028)
+
+          int main(void) {
+              GPIO15_CTRL = 5;
+              GPIO_OE_SET = 1u << 15;
+
+              while (1) {
+                  // Flip GP15, then wait 200 ms.
+              }
+          }
+        solution:
+          bench: *led
+          code: |
+            #include <stdint.h>
+
+            #define REG(address) (*(volatile uint32_t *)(address))
+
+            #define GPIO15_CTRL  REG(0x40014000 + 0x004 + 8 * 15)
+            #define GPIO_OE_SET  REG(0xD0000000 + 0x024)
+            #define GPIO_OUT_XOR REG(0xD0000000 + 0x01C)
+            #define TIMERAWL     REG(0x40054000 + 0x028)
+
+            static void wait_us(uint32_t us) {
+                uint32_t start = TIMERAWL;
+                while (TIMERAWL - start < us) {
+                }
+            }
+
+            int main(void) {
+                GPIO15_CTRL = 5;
+                GPIO_OE_SET = 1u << 15;
+
+                while (1) {
+                    GPIO_OUT_XOR = 1u << 15;
+                    wait_us(200000);
+                }
+            }
+        hints:
+          - Writing 1u << 15 to GPIO_OUT_XOR flips the LED. Do that once each time round.
+          - 200 ms are 200000 microseconds. Write a function that waits until TIMERAWL has gone up by that much.
+        check:
+          - pattern: ["red 200", "off 200"]
+            times: 2
+  - id: one-field
+    title: Change one field, keep the rest
+    lesson: |
+      Many registers hold several fields. The register `GPIO14` in **PADS_BANK0** describes the electrical side of pin GP14:
+
+      | Bit | Field | After a reset |
+      |---|---|---|
+      | 6 | IE, input enable | 1 |
+      | 5:4 | DRIVE, strength | 1 |
+      | 3 | PUE, pull-up | 0 |
+      | 2 | PDE, pull-down | 1 |
+
+      If you write the whole register to change one bit, all others become what you wrote too. So you read it, change your bit, and write it back. This is a **read-modify-write**:
+
+      ```c
+      PAD |= 1u << 3;      // pull-up on
+      PAD &= ~(1u << 2);   // pull-down off
+      ```
+
+      An interrupt can come in between the read and the write, and its change is then lost. For that reason this chip also has three copies of most registers at other addresses. A write there changes only the bits that are 1:
+
+      - `+ 0x1000` flips them;
+      - `+ 0x2000` sets them;
+      - `+ 0x3000` clears them.
+    challenges:
+      - id: pull-up-on
+        task: |
+          The button joins GP14 to GND, so the pin needs its **pull-up**. The program writes `1 << 3` into the pad register, and after that the pin reads nothing at all, because its input was switched off. Switch the pull-up on and the pull-down off, and **leave the other bits alone**. The LED must be lit while the button is pressed.
+        bench: *button
+        code: |
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          #define PAD_GPIO14 (*(volatile uint32_t *)(0x4001C000 + 0x004 + 4 * 14))
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+
+              PAD_GPIO14 = 1u << 3;
+
+              while (true) {
+                  gpio_put(15, !gpio_get(14));
+              }
+          }
+        solution:
+          bench: *button
+          code: |
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            #define PAD_GPIO14 (*(volatile uint32_t *)(0x4001C000 + 0x004 + 4 * 14))
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+
+                PAD_GPIO14 |= 1u << 3;
+                PAD_GPIO14 &= ~(1u << 2);
+
+                while (true) {
+                    gpio_put(15, !gpio_get(14));
+                }
+            }
+        hints:
+          - "The = writes all 32 bits. Bit 6 was 1 before, and is 0 after."
+          - "Use |= to set the pull-up's bit, and &= with ~ to clear the pull-down's bit."
+        check:
+          - wait: 30
+          - dark: red
+            for: 50
+          - press: button
+          - wait: 30
+          - lit: red
+            for: 50
+          - release: button
+          - wait: 30
+          - dark: red
+            for: 50

@@ -1,0 +1,343 @@
+number: 19
+phase: 5
+title: The debugger
+summary: Breakpoints, stepping, watching a variable, and what a hard fault leaves behind.
+steps:
+  - id: breakpoints
+    title: Stop and look
+    lesson: |
+      `printf` tells you what you thought of asking. A **debugger** lets you look at everything, at the moment that matters.
+
+      1. Click beside a line number in the editor, or press F9 on that line. A red dot appears: a **breakpoint**.
+      2. Press **Debug**, not Run. The program is built without optimization, so that every variable is there to look at.
+      3. The program stops **before** it runs that line. The whole bench stands still with it.
+      4. Look at **Variables**. What has changed since the last stop is highlighted.
+      5. Press **Continue** to run to the next breakpoint, or to the same one on the next time round.
+
+      **Call stack** shows how the program got here: the function that runs now at the top, and below it the one that called it. Click an entry to see the variables of that function.
+
+      Start with a question, such as "is `sum` right after the first round?", and put the breakpoint where the answer is.
+    challenges:
+      - id: first-stop
+        task: |
+          The program should print the average of 10, 20, 30 and 40, which is `average 25`. It prints something else. Put a breakpoint on `sum += values[i];`, press **Debug**, and look at `i` and `values` at the first stop. Then repair the program.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static int average(const int *values, int count) {
+              int sum = 0;
+              for (int i = 1; i < count; i++) {
+                  sum += values[i];
+              }
+              return sum / count;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              int readings[4] = {10, 20, 30, 40};
+              printf("average %d\n", average(readings, 4));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static int average(const int *values, int count) {
+                int sum = 0;
+                for (int i = 0; i < count; i++) {
+                    sum += values[i];
+                }
+                return sum / count;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                int readings[4] = {10, 20, 30, 40};
+                printf("average %d\n", average(readings, 4));
+
+                while (true) {
+                }
+            }
+        hints:
+          - "At the first stop, which element of the array is about to be added?"
+          - "The first element of an array has the number 0."
+        check:
+          - prints: average 25
+  - id: stepping
+    title: One line at a time
+    lesson: |
+      When the program stands still, you can move it by one line:
+
+      - **Step over** (F10) runs the line and stops at the next one. If the line calls a function, the whole call is done.
+      - **Step into** (F11) goes into the function that the line calls.
+      - **Step out** (Shift F11) runs to the end of this function and stops in the one that called it.
+
+      Step over what you trust, and step into what you do not. The functions of the SDK have no source here, so a step never stops inside them.
+
+      A good way to find a mistake is to halve the way. Stop in the middle and look: is everything still right? If so, the mistake comes later. If not, it is before.
+
+      To see what the processor really does, open **Machine code**. It shows the instructions beside the lines that they were made from, and there you can step by a single instruction.
+    challenges:
+      - id: wrong-way-round
+        task: |
+          A fan should run at 50 % at 20 degrees, and at 100 % from 40 degrees on. The program prints far too little. Stop in `fan_speed`, **step into** `scale`, and compare its parameters with what their names say. Then repair the call.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          // Moves a value from the range 0 to in_max to the range 0 to out_max.
+          static int scale(int value, int in_max, int out_max) {
+              int result = value * out_max / in_max;
+              return result;
+          }
+
+          static int limit(int value, int most) {
+              if (value > most) {
+                  return most;
+              }
+              return value;
+          }
+
+          static int fan_speed(int celsius) {
+              int percent = scale(celsius, 100, 40);
+              return limit(percent, 100);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              printf("20 degrees: %d %%\n", fan_speed(20));
+              printf("40 degrees: %d %%\n", fan_speed(40));
+              printf("90 degrees: %d %%\n", fan_speed(90));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            // Moves a value from the range 0 to in_max to the range 0 to out_max.
+            static int scale(int value, int in_max, int out_max) {
+                int result = value * out_max / in_max;
+                return result;
+            }
+
+            static int limit(int value, int most) {
+                if (value > most) {
+                    return most;
+                }
+                return value;
+            }
+
+            static int fan_speed(int celsius) {
+                int percent = scale(celsius, 40, 100);
+                return limit(percent, 100);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                printf("20 degrees: %d %%\n", fan_speed(20));
+                printf("40 degrees: %d %%\n", fan_speed(40));
+                printf("90 degrees: %d %%\n", fan_speed(90));
+
+                while (true) {
+                }
+            }
+        hints:
+          - "scale wants the largest input first, and the largest output after it."
+          - "40 degrees are 100 %, so in_max is 40 and out_max is 100."
+        check:
+          - prints: "20 degrees: 50 %"
+          - prints: "40 degrees: 100 %"
+          - prints: "90 degrees: 100 %"
+  - id: watching
+    title: Who changed it
+    lesson: |
+      Sometimes a variable has a wrong value, and no line that uses it looks guilty. In C any code can write anywhere, for example past the end of an array.
+
+      Then you do not ask *where* to stop, but *when*: **stop when this changes**. In the list of variables, press **Watch** beside a number. The program stops right after the instruction that changed it, and the debugger names the line.
+
+      This is called a **watchpoint**. Real processors have hardware for it, and this chip has two of them.
+
+      You can also look at the bytes. Variables that are declared after each other are often next to each other in memory. Open **Memory** and enter the address of one of them.
+
+      Only variables with a place of their own can be watched: those outside all functions, and `static` ones. A local variable lives on the stack, and something else is in that place a moment later.
+    challenges:
+      - id: who-did-it
+        task: |
+          The program should print `limit 30` and `too hot`. But `device.limit` changes to a number that nobody chose, though no line writes to it. Set a breakpoint in `main`, press **Debug**, open `device` under the variables, press **Watch** beside `limit`, and continue. Then repair the function that did it. A name that is too long should be **cut off** after 7 characters.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static struct {
+              char name[8];
+              int limit;
+          } device = {"none", 30};
+
+          static void set_name(const char *name) {
+              int i = 0;
+              while (name[i] != 0) {
+                  device.name[i] = name[i];
+                  i++;
+              }
+              device.name[i] = 0;
+          }
+
+          static void start_fan(void) {
+              printf("fan starts\n");
+          }
+
+          int main(void) {
+              stdio_init_all();
+              int celsius = 25;
+              start_fan();
+              set_name("thermostat");
+              celsius += 10;
+              printf("limit %d\n", device.limit);
+              if (celsius > device.limit) {
+                  printf("too hot\n");
+              }
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static struct {
+                char name[8];
+                int limit;
+            } device = {"none", 30};
+
+            static void set_name(const char *name) {
+                int i = 0;
+                while (name[i] != 0 && i < 7) {
+                    device.name[i] = name[i];
+                    i++;
+                }
+                device.name[i] = 0;
+            }
+
+            static void start_fan(void) {
+                printf("fan starts\n");
+            }
+
+            int main(void) {
+                stdio_init_all();
+                int celsius = 25;
+                start_fan();
+                set_name("thermostat");
+                celsius += 10;
+                printf("limit %d\n", device.limit);
+                if (celsius > device.limit) {
+                    printf("too hot\n");
+                }
+
+                while (true) {
+                }
+            }
+        hints:
+          - "name has room for 8 characters, and thermostat needs 11 with its closing 0. What comes after name in the struct?"
+          - "Stop copying when i reaches 7, so that there is room for the closing 0."
+        check:
+          - prints: fan starts
+          - prints: limit 30
+          - prints: too hot
+  - id: hard-fault
+    title: When the chip refuses
+    lesson: |
+      Some things the processor cannot do: read an address where there is nothing, or read a 32-bit number from an address that is not a multiple of 4. On this chip any of these causes a **hard fault**. The program stops, and nothing on the outside says why.
+
+      But the processor leaves a trace. Before it jumps to the fault handler, it puts eight registers on the stack:
+
+      | Register | What it tells you |
+      |---|---|
+      | **pc** | the instruction that failed |
+      | **lr** | mostly where its function returns to |
+      | r0 to r3 | often the arguments of the function, or the bad address |
+      | r12, xPSR | less often useful. xPSR also says whether an interrupt was being handled |
+
+      With pc, the debug information gives you the line. The debugger does all this for you: it shows the reason, the line and the stacked registers. On a real device without a debugger, a fault handler can save the same numbers, and you look up the line at your desk.
+
+      The usual suspects are:
+
+      - a pointer that was never set, or that was used after its memory was gone;
+      - a byte buffer that is read as if it held larger numbers;
+      - a stack that overflowed.
+    challenges:
+      - id: odd-address
+        task: |
+          The program waits for five bytes, and then takes a 32-bit number from the last four. It stops with a hard fault. Press **Debug**, send `A1234` from the console, and read what the debugger says: which address, and why is it refused? Then build the number from single **bytes** in `read_number`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          // A message from a sensor: one byte that says what it is, then a number of 32 bits, lowest byte first.
+          static uint8_t message[5];
+
+          static uint32_t read_number(const uint8_t *bytes) {
+              return *(const uint32_t *)bytes;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              printf("send 5 bytes\n");
+              for (int i = 0; i < 5; i++) {
+                  message[i] = getchar();
+              }
+              printf("type %c\n", message[0]);
+              printf("number %u\n", (uint)read_number(&message[1]));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            // A message from a sensor: one byte that says what it is, then a number of 32 bits, lowest byte first.
+            static uint8_t message[5];
+
+            static uint32_t read_number(const uint8_t *bytes) {
+                return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                printf("send 5 bytes\n");
+                for (int i = 0; i < 5; i++) {
+                    message[i] = getchar();
+                }
+                printf("type %c\n", message[0]);
+                printf("number %u\n", (uint)read_number(&message[1]));
+
+                while (true) {
+                }
+            }
+        hints:
+          - "message starts at a multiple of 4, so &message[1] does not."
+          - "Single bytes can be read from any address. Shift each to its place and join them with |."
+          - "return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | ((uint32_t)bytes[3] << 24);"
+        check:
+          - prints: send 5 bytes
+          - wait: 10
+          - send: A1234
+          - prints: type A
+          - prints: number 875770417

@@ -1,0 +1,404 @@
+number: 21
+phase: 5
+title: Broken boards
+summary: Five boards that do not work, and a way to find out why.
+steps:
+  - id: dark-led
+    title: Board 1. The light that never comes on
+    lesson: |
+      The boards in this module are broken, and nobody tells you where. That is a large part of the work of an embedded engineer. A method beats guessing:
+
+      1. **Describe it.** What should happen, and what happens?
+      2. **Halve it.** Pick a point in the middle, and measure. Is the signal right there? Then the fault is behind that point, otherwise before it.
+      3. **Change one thing**, and look again. If you change three, you will not know which it was.
+      4. **Explain it.** If you cannot say why the change helped, you have not found the cause.
+
+      For a circuit, begin with the simplest questions. Is there power? Is there ground? The multimeter answers both: black probe on the Pico's GND, red probe on the point you want to know about.
+
+      An LED that is dark has 0 V across it, or no way back to GND. Measure both of its legs while the pin is high.
+    challenges:
+      - id: board-1
+        task: |
+          The LED on GP15 should blink every 150 ms. The program is known to be good. Find the fault on the board, and repair it.
+        bench:
+          - wire yellow GP15 a25
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire black a30 top+20
+          - wire black GND top-1
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  gpio_put(15, 1);
+                  sleep_ms(150);
+                  gpio_put(15, 0);
+                  sleep_ms(150);
+              }
+          }
+        solution:
+          bench:
+            - wire yellow GP15 a25
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire black a30 top-20
+            - wire black GND top-1
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                while (true) {
+                    gpio_put(15, 1);
+                    sleep_ms(150);
+                    gpio_put(15, 0);
+                    sleep_ms(150);
+                }
+            }
+        hints:
+          - "The program works, so GP15 goes up and down. Follow the current from there: which hole comes next, and next?"
+          - "Each side of the board has two long rails, + and −. They are not joined to each other."
+          - "The short leg's wire is on top+, and the ground wire is on top-."
+        check:
+          - pattern: ["red 150", "off 150"]
+            times: 2
+  - id: stuck-button
+    title: Board 2. The button that is always pressed
+    lesson: |
+      Now an input. Before you suspect the program, find out what the pin sees. Measure the voltage at the pin, once with the button open and once with it pressed.
+
+      - Does it change, and the program does not react? Then look at the program.
+      - Does it stay the same? Then the fault is in the circuit.
+
+      Think about what the voltage tells you. With a pull-up, an open button gives 3.3 V. If you see 0 V without pressing, something joins the pin to GND all the time.
+
+      The **continuity** position of the meter helps with the circuit switched off: it beeps when two points are joined. Try it on the legs of a part whose inside you are not sure about. A button like this one has four legs, and two of them are always joined.
+    challenges:
+      - id: board-2
+        task: |
+          The LED should be lit **only while** the button is pressed. It is lit all the time. The program is good. Find out why, and repair the board.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j40
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+
+              while (true) {
+                  gpio_put(15, !gpio_get(14));
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - button e40
+            - wire blue GP14 a40
+            - wire black GND j42
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+
+                while (true) {
+                    gpio_put(15, !gpio_get(14));
+                }
+            }
+        hints:
+          - "GP14 is at 0 V, with the button open. What joins it to GND?"
+          - "The two legs in row 40, on both sides of the trench, are one piece of metal inside the button."
+          - "The ground wire belongs in row 42."
+        check:
+          - wait: 30
+          - dark: red
+            for: 50
+          - press: button
+          - wait: 30
+          - lit: red
+            for: 50
+          - release: button
+          - wait: 30
+          - dark: red
+            for: 50
+  - id: silent-sensor
+    title: Board 3. The sensor that says nothing
+    lesson: |
+      With a bus there are more places to look. Go from the bottom to the top, and do not skip a level:
+
+      1. **Power.** 3.3 V between VCC and GND, measured at the chip and not at the Pico.
+      2. **Rest.** Both lines at 3.3 V while nothing is sent. If one is low, a pull-up is missing or something holds it down.
+      3. **Signals.** Does the clock move? Is it on the line that you think? Look with the logic analyzer.
+      4. **Answer.** The address is right, and the chip pulls SDA low after it?
+      5. **Data.** Only now look at the numbers.
+
+      Most faults are on the first three levels. They cost a minute with the meter, and a day if you start with the program.
+
+      Read the names that are printed on the board of the sensor, and compare them with what the program calls the pins.
+    challenges:
+      - id: board-3
+        task: |
+          The program should print the temperature, such as `21 degrees`, and prints `no answer`. The comments in the program say which pin is which, and they are right. Repair the board. The sensor in row 40 has its legs in the order VCC, GND, SCL, SDA.
+        bench:
+          - thermometer a40
+          - wire red 3V3 b40
+          - wire black GND b41
+          - wire yellow GP4 b42
+          - wire blue GP5 b43
+          - resistor 4700 c42 c46
+          - resistor 4700 c43 c47
+          - wire red b46 b47
+          - wire red c40 d46
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          int main(void) {
+              stdio_init_all();
+              i2c_init(i2c0, 100 * 1000);
+              gpio_set_function(4, GPIO_FUNC_I2C);   // SDA
+              gpio_set_function(5, GPIO_FUNC_I2C);   // SCL
+
+              while (true) {
+                  uint8_t data[2];
+                  if (i2c_read_timeout_us(i2c0, 0x48, data, 2, false, 2000) == 2) {
+                      printf("%d degrees\n", data[0]);
+                  } else {
+                      printf("no answer\n");
+                  }
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench:
+            - thermometer a40
+            - wire red 3V3 b40
+            - wire black GND b41
+            - wire yellow GP5 b42
+            - wire blue GP4 b43
+            - resistor 4700 c42 c46
+            - resistor 4700 c43 c47
+            - wire red b46 b47
+            - wire red c40 d46
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            int main(void) {
+                stdio_init_all();
+                i2c_init(i2c0, 100 * 1000);
+                gpio_set_function(4, GPIO_FUNC_I2C);   // SDA
+                gpio_set_function(5, GPIO_FUNC_I2C);   // SCL
+
+                while (true) {
+                    uint8_t data[2];
+                    if (i2c_read_timeout_us(i2c0, 0x48, data, 2, false, 2000) == 2) {
+                        printf("%d degrees\n", data[0]);
+                    } else {
+                        printf("no answer\n");
+                    }
+                    sleep_ms(100);
+                }
+            }
+        hints:
+          - "Power and pull-ups are fine. Which Pico pin should go to SCL, and which one does?"
+          - "GP5 is SCL and belongs in row 42. GP4 is SDA and belongs in row 43."
+        check:
+          - prints: 21 degrees
+          - prints: 21 degrees
+  - id: runaway-motor
+    title: Board 4. The motor that will not stop
+    lesson: |
+      Power circuits fail in their own way: a load that is always on, or a part that gets hot.
+
+      Separate the control from the switch. Measure the gate: does it go to 0 V and to 3.3 V, as the program wants? If it does, the program and the pin are fine, and the fault is in the switch or in how it is wired.
+
+      A MOSFET hides a diode inside, the **body diode**, which comes from the way it is made. It conducts from source to drain. When the MOSFET is connected correctly, that is against the current, so you never notice it. When drain and source are swapped, the current goes through it all the time, whatever the gate does.
+
+      So the order of the legs matters, and it is different from type to type. Look it up in the datasheet each time. For the IRLZ44N, seen from the front, it is gate, drain, source.
+    challenges:
+      - id: board-4
+        task: |
+          `1` on the console should start the motor and `0` stop it. But the motor runs as soon as the supply is on. The program is good. The MOSFET is in rows 40 to 42. Repair the board.
+        bench:
+          - mosfet e40
+          - motor e45 e46
+          - diode 1N4007 d46 d45
+          - supply 5 1 a45 GND
+          - wire yellow GP15 a40
+          - wire black GND a41
+          - wire blue a42 a46
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  int c = getchar();
+                  if (c == '1') {
+                      gpio_put(15, 1);
+                  } else if (c == '0') {
+                      gpio_put(15, 0);
+                  }
+              }
+          }
+        solution:
+          bench:
+            - mosfet e40
+            - motor e45 e46
+            - diode 1N4007 d46 d45
+            - supply 5 1 a45 GND
+            - wire yellow GP15 a40
+            - wire black GND a42
+            - wire blue a41 a46
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                while (true) {
+                    int c = getchar();
+                    if (c == '1') {
+                        gpio_put(15, 1);
+                    } else if (c == '0') {
+                        gpio_put(15, 0);
+                    }
+                }
+            }
+        hints:
+          - "The gate is at 0 V, and still a current flows. Where does it go?"
+          - "Row 41 is the drain and row 42 the source. The source goes to GND, and the drain to the motor."
+        check:
+          - wait: 400
+          - motor: [0, 1]
+          - send: "1"
+          - wait: 500
+          - motor: [80, 250]
+  - id: night-shift
+    title: Board 5. More than one fault
+    lesson: |
+      The last board has more than one fault, as real ones often do. This is where "change one thing at a time" is hard: you repair something, and it still does not work. The repair may have been right all the same.
+
+      So test each part by itself:
+
+      - Does the LED work? Feed it from 3V3 through its resistor, without the program.
+      - Does the sensor work? Measure the middle of the divider, and cover the sensor.
+      - Does the program read what the meter shows? Print the number, or stop it with the debugger and look at the variable.
+
+      When every part works by itself, put them together again.
+
+      Write down what you found. "It works now" helps nobody. "The LED was in backwards, and the program read ADC input 1 in place of 0" helps the next person, who may be you.
+    challenges:
+      - id: board-5
+        task: |
+          This is the night light from the module about analog signals: the LED should come on when you cover the light sensor, and go off again when you uncover it. Find **two faults**, one on the board and one in the program.
+        bench:
+          - resistor 330 e25 e29
+          - led red d30 d29
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - ldr e40 e42
+          - resistor 10000 d42 d46
+          - wire red 3V3 a40
+          - wire green GP26 a42
+          - wire black GND a46
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(1);
+
+              while (true) {
+                  int mv = adc_read() * 3300 / 4096;
+                  if (mv < 1700) {
+                      gpio_put(15, 1);
+                  } else if (mv > 2300) {
+                      gpio_put(15, 0);
+                  }
+                  sleep_ms(10);
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - ldr e40 e42
+            - resistor 10000 d42 d46
+            - wire red 3V3 a40
+            - wire green GP26 a42
+            - wire black GND a46
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+
+                while (true) {
+                    int mv = adc_read() * 3300 / 4096;
+                    if (mv < 1700) {
+                        gpio_put(15, 1);
+                    } else if (mv > 2300) {
+                        gpio_put(15, 0);
+                    }
+                    sleep_ms(10);
+                }
+            }
+        hints:
+          - "Test the LED alone. Which way round does it have to be?"
+          - "GP26, GP27 and GP28 are inputs 0, 1 and 2 of the ADC. Which one does the program select?"
+          - "The LED's long leg belongs in d29, and adc_select_input needs 0."
+        check:
+          - wait: 50
+          - dark: red
+            for: 50
+          - press: ldr
+          - wait: 300
+          - lit: red
+            for: 50
+          - release: ldr
+          - wait: 300
+          - dark: red
+            for: 50

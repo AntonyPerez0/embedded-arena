@@ -1080,6 +1080,54 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
 .bench-serial .console { height: 9rem; margin: 0; }
 .bench-serial form { flex-wrap: nowrap; }
 .bench-serial .stdin { margin: 0; flex: 1; min-width: 0; }
+
+/* ---------- the debugger */
+.bench-editor .cm-breaks { width: 1.1rem; cursor: pointer; }
+.bench-editor .cm-breaks .cm-gutterElement { display: grid; place-items: center; }
+.bench-editor .cm-breaks .cm-gutterElement:hover { background: var(--tint); }
+.cm-breakpoint { display: inline-block; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--bad); }
+.bench-editor .cm-here { background: var(--hint-bg); box-shadow: inset 3px 0 0 var(--accent); }
+.debug { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; font-size: 0.85rem; }
+.debug > * { flex: none; }
+.debug-bar { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.debug-bar .btn { padding: 0.35rem 0.6rem; font-size: 0.82rem; }
+.debug-breaks { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.debug-breaks .btn { padding: 0.15rem 0.5rem; min-height: 1.5rem; }
+.debug .linkish { min-height: 1.5rem; }
+.debug-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+.debug code { font-family: var(--mono); font-size: 0.78rem; background: none; border: 0; padding: 0; color: inherit; }
+.debug-stack { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); max-height: 8rem; overflow: auto; }
+.debug-stack button { display: flex; width: 100%; justify-content: space-between; gap: 0.6rem; padding: 0.25rem 0.6rem; border: 0; font: inherit; text-align: left; color: var(--text); background: none; cursor: pointer; }
+.debug-stack button:hover { background: var(--tint-faint); }
+.debug-stack button[aria-current="true"] { background: var(--tint); box-shadow: inset 3px 0 0 var(--accent); }
+.debug-interrupt { display: block; padding: 0.15rem 0.6rem; font-size: 0.75rem; color: var(--hint-fg); background: var(--hint-bg); }
+.debug .bench-tabs { padding: 0; }
+.debug .bench-tabs .btn { padding: 0.3rem 0.5rem; font-size: 0.8rem; border-radius: 6px 6px 0 0; }
+.debug-tool { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+.debug-values h3 { margin: 0 0 0.2rem; font-size: 0.78rem; color: var(--muted); }
+.debug-values ul, .debug-registers { list-style: none; margin: 0; padding: 0; }
+.debug-item ul { padding-left: 0.9rem; border-left: 1px solid var(--line); margin-left: 0.3rem; }
+.debug-item, .debug-registers li { border-top: 1px solid var(--line); }
+.debug-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.6rem; padding: 0.2rem 0; min-height: 1.5rem; }
+summary.debug-row { cursor: pointer; }
+summary.debug-row::before { content: "▸"; color: var(--muted); }
+details[open] > summary.debug-row::before { content: "▾"; }
+.debug-name { color: var(--text2); font-weight: 600; overflow-wrap: anywhere; }
+.debug-text { flex: 1 1 6rem; overflow-wrap: anywhere; }
+.debug-type { color: var(--muted); font-size: 0.75rem; }
+.debug .debug-changed, .debug-changed td, .debug-changed th { color: var(--accent-fg); font-weight: 700; }
+.debug-table { width: 100%; border-collapse: collapse; }
+.debug-table caption { text-align: left; padding: 0.2rem 0; }
+.debug-table th, .debug-table td { text-align: left; vertical-align: top; padding: 0.15rem 0.5rem 0.15rem 0; border-top: 1px solid var(--line); font-weight: 500; font-variant-numeric: tabular-nums; }
+.debug-table thead th { border-top: 0; font-size: 0.75rem; color: var(--muted); }
+.debug-fault .debug-table th, .debug-fault .debug-table td { border-color: var(--fail-line); color: inherit; }
+.debug-memory code { white-space: pre; font-size: 0.72rem; }
+.debug-about { display: block; font-weight: 400; font-size: 0.75rem; color: var(--muted); }
+.debug-registers li p { margin: 0.2rem 0; }
+.debug-one { justify-self: start; }
+.debug-group { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0.6rem; padding: 0.2rem 0; border-top: 1px solid var(--line); }
+.debug-source { overflow-wrap: anywhere; }
+.debug-now { background: var(--hint-bg); box-shadow: inset 3px 0 0 var(--accent); }
 @media (min-width: 1024px) {
   .bench-page { grid-template-columns: minmax(0, 1.75fr) minmax(22rem, 1fr); height: calc(100vh - var(--header-h)); min-height: 40rem; }
   .bench-left { min-height: 0; }
@@ -1087,8 +1135,10 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
   .bench-notes { flex: none; max-height: 7rem; overflow-y: auto; }
   .bench-panel { flex: 0 1 auto; max-height: 48%; min-height: 0; }
   .bench-tool { overflow-y: auto; }
-  .bench-right { min-height: 0; }
-  .bench-editor { flex: 1; min-height: 8rem; max-height: none; }
+  .bench-right { min-height: 0; overflow-y: auto; }
+  .bench-right > * { flex: none; }
+  .debug-body { max-height: 26rem; overflow-y: auto; }
+  .bench-editor { flex: 1 0 14rem; min-height: 8rem; max-height: none; }
   .bench-editor .cm-editor { max-height: none; }
 }
 

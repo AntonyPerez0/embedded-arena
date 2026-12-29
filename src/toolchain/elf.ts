@@ -15,3 +15,21 @@ export function flashImage(elf: Uint8Array, base: number): Uint8Array {
   for (const s of segments) image.set(elf.subarray(s.offset, s.offset + s.size), s.address - base);
   return image;
 }
+
+/** The sections of a 32-bit little-endian ELF program by name, such as ".debug_info". One without contents in the file is empty. */
+export function readSections(elf: Uint8Array): Map<string, Uint8Array> {
+  const SHT_NOBITS = 8;
+  const view = new DataView(elf.buffer, elf.byteOffset, elf.byteLength);
+  const table = view.getUint32(32, true);
+  const entrySize = view.getUint16(46, true);
+  const headers = Array.from({ length: view.getUint16(48, true) }, (_, i) => {
+    const field = (n: number) => view.getUint32(table + i * entrySize + n * 4, true);
+    return { name: field(0), type: field(1), offset: field(4), size: field(5) };
+  });
+  const names = headers[view.getUint16(50, true)];
+  const nameAt = (at: number) => {
+    const start = names.offset + at;
+    return new TextDecoder().decode(elf.subarray(start, elf.indexOf(0, start)));
+  };
+  return new Map(headers.map(({ name, type, offset, size }) => [nameAt(name), type === SHT_NOBITS ? new Uint8Array() : elf.subarray(offset, offset + size)]));
+}
