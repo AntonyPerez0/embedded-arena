@@ -1,0 +1,12 @@
+# Add what your build and your tests write. The factory lands every new file that is not listed here.
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+node_modules/
+.DS_Store
+dist/
+public/toolchain/
+shots/
+*.tsbuildinfo

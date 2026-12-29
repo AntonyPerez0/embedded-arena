@@ -1,0 +1,126 @@
+import { Suspense, useEffect, useRef, useState } from "react";
+import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Menu, Moon, Sun, X } from "lucide-react";
+import { ArenaFamily, ArenaMenuLinks, ArenaSwitcher } from "./components/Arenas";
+import { BrandWordmark } from "./components/Brand";
+import { useAppearance, useResolvedTheme } from "./lib/appearance";
+import { lazyPage } from "./lib/lazyPage";
+import { Link, NavLink } from "./lib/router";
+import { patchSettings } from "./state/store";
+
+// Each page's code loads when the page is first opened.
+const routes = [
+  { path: "/", page: lazyPage(() => import("./pages/Home")) },
+  { path: "*", page: lazyPage(() => import("./pages/NotFound")) },
+];
+
+/** The main navigation. Add a page here once it exists. */
+const NAV: [to: string, label: string][] = [];
+
+/** On navigation: scroll to the top and move keyboard and screen-reader focus to the new page's heading. */
+function RouteChange() {
+  const { pathname } = useLocation();
+  const first = useRef(true);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const target = document.querySelector<HTMLElement>("#main h1") ?? document.getElementById("main");
+    if (target && !target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target?.focus({ preventScroll: true });
+  }, [pathname]);
+  return null;
+}
+
+function ThemeToggle() {
+  const next = useResolvedTheme() === "dark" ? "light" : "dark";
+  const Icon = next === "light" ? Sun : Moon;
+  return (
+    <button className="theme-toggle" onClick={() => patchSettings({ theme: next })} aria-label={`Switch to ${next} theme`} title={`Switch to ${next} theme`}>
+      <Icon className="icon" aria-hidden="true" />
+    </button>
+  );
+}
+
+function Header() {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  const menu = useRef<HTMLButtonElement>(null);
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      menu.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  return (
+    <header className="topbar">
+      <Link to="/" className="brand" aria-label="Embedded Arena home">
+        <BrandWordmark />
+      </Link>
+      <nav id="main-nav" className={open ? "nav nav-open" : "nav"} aria-label="Main">
+        {NAV.map(([to, label]) => (
+          <NavLink key={to} to={to}>{label}</NavLink>
+        ))}
+        <div className="nav-extra">
+          <ArenaMenuLinks />
+          <div className="nav-theme">
+            <span>Theme</span>
+            <ThemeToggle />
+          </div>
+        </div>
+      </nav>
+      <div className="topbar-right">
+        <ArenaSwitcher onOpen={() => setOpen(false)} />
+        <ThemeToggle />
+        <button ref={menu} className="icon-btn menu-btn" aria-expanded={open} aria-controls="main-nav" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen((o) => !o)}>
+          {open ? <X className="icon" aria-hidden="true" /> : <Menu className="icon" aria-hidden="true" />}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function Shell() {
+  const { pathname } = useLocation();
+  return (
+    <>
+      <a className="skip-link" href="#main">Skip to content</a>
+      <Header />
+      <main className={pathname === "/" ? "main main-full" : "main"} id="main" tabIndex={-1}>
+        <Suspense fallback={<p className="muted">Loading…</p>}>
+          <Routes>
+            {routes.map(({ path, page: Page }) => (
+              <Route key={path} path={path} element={<Page />} />
+            ))}
+          </Routes>
+        </Suspense>
+      </main>
+      <footer className="footer">
+        <div className="footer-inner">
+          <ArenaFamily />
+          <div className="footer-bottom">
+            <p>Your progress stays in your browser.</p>
+            <p>Raspberry Pi is a trademark of Raspberry Pi Ltd. Embedded Arena is not affiliated with it.</p>
+          </div>
+        </div>
+      </footer>
+    </>
+  );
+}
+
+export default function App() {
+  useAppearance();
+  return (
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
+      <RouteChange />
+      <Shell />
+    </BrowserRouter>
+  );
+}
