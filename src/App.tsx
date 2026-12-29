@@ -11,11 +11,12 @@ import { patchSettings } from "./state/store";
 // Each page's code loads when the page is first opened.
 const routes = [
   { path: "/", page: lazyPage(() => import("./pages/Home")) },
+  { path: "/bench", page: lazyPage(() => import("./pages/Bench")) },
   { path: "*", page: lazyPage(() => import("./pages/NotFound")) },
 ];
 
 /** The main navigation. Add a page here once it exists. */
-const NAV: [to: string, label: string][] = [];
+const NAV: [to: string, label: string][] = [["/bench", "Bench"]];
 
 /** On navigation: scroll to the top and move keyboard and screen-reader focus to the new page's heading. */
 function RouteChange() {
@@ -89,11 +90,12 @@ function Header() {
 
 function Shell() {
   const { pathname } = useLocation();
+  const isBench = /^\/bench\/?$/.test(pathname);
   return (
     <>
       <a className="skip-link" href="#main">Skip to content</a>
       <Header />
-      <main className={pathname === "/" ? "main main-full" : "main"} id="main" tabIndex={-1}>
+      <main className={pathname === "/" || isBench ? "main main-full" : "main"} id="main" tabIndex={-1}>
         <Suspense fallback={<p className="muted">Loading…</p>}>
           <Routes>
             {routes.map(({ path, page: Page }) => (

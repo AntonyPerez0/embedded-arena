@@ -2,6 +2,8 @@ import { GPIOPinState, LogLevel, Simulator, ConsoleLogger } from "rp2040js";
 import { FLASH } from "../toolchain/build.ts";
 import { bootromB1 } from "./bootrom.ts";
 
+const UART_RX_FULL = 1 << 6;
+
 /** A Raspberry Pi Pico that runs a real firmware image one Cortex-M0+ instruction at a time, on its own simulated clock. */
 export class Pico {
   private readonly sim = new Simulator();
@@ -27,9 +29,12 @@ export class Pico {
     return this.sim.clock.nanos;
   }
 
-  /** Type into the serial console. */
-  send(text: string): void {
-    for (const byte of new TextEncoder().encode(text)) this.mcu.uart[0].feedByte(byte);
+  /** Send a byte to the serial console. False means that the chip's buffer is full and the byte did not go in. */
+  receive(byte: number): boolean {
+    const uart = this.mcu.uart[0];
+    if (uart.flags & UART_RX_FULL) return false;
+    uart.feedByte(byte);
+    return true;
   }
 
   /** Run until the simulated clock reaches `nanos`, or until `budgetMs` of real time has passed. */

@@ -16,6 +16,8 @@ await withSite(async (url, browser) => {
   page.on("console", (m) => ["error", "warning"].includes(m.type()) && console.log(`${m.type()}: ${m.text()}`));
   page.on("pageerror", (e) => console.log(`page error: ${e.message}`));
   await page.goto(url + path);
+  // Pages load their own code after the first load. One that is still setting something up says so with aria-busy.
+  await page.waitForFunction(() => document.querySelector("#main h1") && !document.querySelector('[aria-busy="true"]'), null, { timeout: 120_000 });
   if (script) await page.evaluate(script);
   await page.waitForTimeout(wait);
   await page.screenshot({ path: out });

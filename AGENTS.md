@@ -23,3 +23,5 @@ Skills are in `.agents/skills`. The standing roles are in `.agents/projects`.
 # Project
 
 Read `docs/SPEC.md` for what the product must be, `docs/ARCHITECTURE.md` for how it is built and its rules, and `docs/CURRICULUM.md` for the course, before you plan or change anything. Run `npm ci` first in a fresh checkout.
+
+Before you say that a change is finished, commit it in your checkout and run the whole gate on it, also when you were told that committing is not needed: `ls -d ~/.claude/plugins/synced/*/software-factory/scripts/factory` finds the command, and `sh <that path> gate` runs it. It plants the same small bugs that the merge queue will plant. One that your tests miss sends the whole change back, however good it is, so add the test that catches it.
