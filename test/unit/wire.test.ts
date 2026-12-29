@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { PLUG, Wire, WIRE_RADIUS, type Pose, type Solid, type Vec } from "../../src/physics/wire.ts";
+import { PLUG, Wire, WIRE_RADIUS, closest, type Pose, type Solid, type Vec } from "../../src/physics/wire.ts";
 
 const BOX = { center: [0, 4.25, 0] as Vec, half: [82.5, 4.25, 27.3] as Vec };
 const TABLE: Solid = { kind: "box", center: [0, -50, 0], half: [500, 50, 500], turn: 0 };
@@ -309,4 +309,167 @@ test("a wire that passes the edge of a box further away than its own radius does
   const [freeX, freeY] = middle(step(0.4, 0.4, []));
   expect(x).toBeGreaterThan(freeX + 0.02);
   expect(y).toBeGreaterThan(freeY + 0.02);
+});
+
+describe("wires meet each other", () => {
+  /** From one wire to another where two of their links are closest, for the links that are near each other. */
+  const between = (a: Wire, b: Wire) => {
+    const [p, q] = [pointsOf(a), pointsOf(b)];
+    const found = new Map<number, Vec>();
+    for (let i = 0; i < p.length - 1; i++) {
+      for (let j = 0; j < q.length - 1; j++) {
+        // Two links of at most 14 mm whose ends are further apart than this do not touch.
+        if (Math.abs(p[i][0] - q[j][0]) > 30 || Math.abs(p[i][1] - q[j][1]) > 30 || Math.abs(p[i][2] - q[j][2]) > 30) continue;
+        const [s, t] = closest(p[i], p[i + 1], q[j], q[j + 1]);
+        const at = (c: number) => p[i][c] + s * (p[i + 1][c] - p[i][c]) - q[j][c] - t * (q[j + 1][c] - q[j][c]);
+        const away: Vec = [at(0), at(1), at(2)];
+        // The ends of a link are the business of the next one.
+        if (Math.hypot(...away) < 3) found.set(100 * i + j, away);
+      }
+    }
+    return found;
+  };
+  /** The smallest distance between the axes of two wires, or 3 mm when they are further apart. */
+  const gap = (a: Wire, b: Wire) => Math.min(3, ...[...between(a, b).values()].map((away) => Math.hypot(...away)));
+  const move = (wires: Wire[], solids = SOLIDS) => {
+    for (const wire of wires) {
+      if (wire.resting) continue;
+      wire.step(solids, wires);
+      for (const other of wire.shoved) other.wake();
+    }
+  };
+
+  test("the closest places of two straight pieces", () => {
+    const close = (...points: [Vec, Vec, Vec, Vec]) => closest(...points).map((v) => Math.round(v * 1000) / 1000);
+    expect(close([0, 0, 0], [4, 0, 0], [1, 1, -2], [1, 1, 2])).toEqual([0.25, 0.5]);
+    expect(close([0, 0, 0], [4, 0, 0], [6, 1, 0], [9, 1, 0])).toEqual([1, 0]);
+    expect(close([0, 0, 0], [4, 0, 0], [-6, 1, 0], [-3, 1, 0])).toEqual([0, 1]);
+    expect(close([0, 0, 0], [4, 0, 0], [3, 2, 0], [3, 8, 0])).toEqual([0.75, 0]);
+    expect(close([0, 0, 0], [4, 0, 0], [3, -8, 0], [3, -2, 0])).toEqual([0.75, 1]);
+    expect(close([0, 0, 0], [4, 0, 0], [10, 1, 1], [12, 1, 9])).toEqual([1, 0]);
+  });
+
+  test("one that falls across another lies on it, and both come to rest", () => {
+    const below = new Wire(100, [lying(-61, 60, 1), lying(61, 60, -1)], 3);
+    settle(below, [TABLE]);
+    const { points } = below;
+    const middle = Math.floor(points.length / 6);
+    const [x, , z] = below.point(middle);
+    const above = new Wire(100, [lying(x, z - 61, 0, 25), lying(x, z + 61, 0, 25)].map(({ at }, i) => ({ at, up: [0, 0, i ? -1 : 1] as Vec })) as [Pose, Pose], 5);
+    let least = Infinity;
+    let steps = 0;
+    while (!(above.resting && below.resting) && steps++ < 3000) {
+      move([below, above], [TABLE]);
+      least = Math.min(least, gap(below, above));
+    }
+    expect(steps).toBeLessThan(3000);
+    expect(least).toBeGreaterThan(2 * WIRE_RADIUS - 0.15);
+    // It lies over the other one there, not in it.
+    expect(gap(below, above)).toBeLessThan(2 * WIRE_RADIUS + 0.1);
+    expect(stretch(above)).toBeLessThan(0.002);
+  });
+
+  test("two in neighbouring holes that press on each other come to rest and stay there", () => {
+    const leaning = (x: number, z: number, lean: number): Pose => ({ at: [x, 8.5, z], up: [lean, Math.sqrt(1 - lean * lean), 0] });
+    // The two plugs lean into each other.
+    const wires = [plugged(75, upright(-7.6, 14), leaning(-35.6, 14, 0.05)), plugged(100, upright(30.5, 14), leaning(-33, 14, -0.05), 4)];
+    let steps = 0;
+    while (wires.some((wire) => !wire.resting) && steps++ < 1500) move(wires);
+    expect(steps).toBeLessThan(1500);
+    const rest = wires.map((wire) => [...wire.points]);
+    for (let i = 0; i < 100; i++) move(wires);
+    expect(wires.map((wire) => [...wire.points])).toEqual(rest);
+  });
+
+  test("one that is dragged fast against another does not go through it, and pushes it along", () => {
+    const fixed = new Wire(100, [lying(-61, 60, 1), lying(61, 60, -1)], 3);
+    settle(fixed, [TABLE]);
+    const from = fixed.point(14);
+    const dragged = new Wire(100, [lying(-61, 100, 1), lying(61, 100, -1)], 4);
+    settle(dragged, [TABLE]);
+    dragged.hold(0, lying(-61, 20, 1));
+    dragged.hold(1, lying(61, 20, -1));
+    let least = Infinity;
+    let crossings = 0;
+    let before = between(fixed, dragged);
+    for (let i = 0; i < 200; i++) {
+      move([fixed, dragged], [TABLE]);
+      const now = between(fixed, dragged);
+      for (const [pair, away] of now) {
+        least = Math.min(least, Math.hypot(...away));
+        const old = before.get(pair);
+        if (old && old[0] * away[0] + old[1] * away[1] + old[2] * away[2] < 0) crossings++;
+      }
+      before = now;
+    }
+    expect(crossings).toBe(0);
+    expect(least).toBeGreaterThan(0.5);
+    expect(fixed.point(14)[2]).toBeLessThan(from[2] - 1);
+    expect(stretch(fixed)).toBeLessThan(0.02);
+  });
+
+  test("high above the bench they meet in the same way, to a hundredth of a millimetre", () => {
+    const lineOf = (z: number, x: number): [Pose, Pose] => [{ at: [x - 61, 60, z], up: [1, 0, 0] }, { at: [x + 61, 60, z], up: [-1, 0, 0] }];
+    const [still, fast] = [new Wire(100, lineOf(0, 0), 3), new Wire(100, lineOf(12, 7), 4)];
+    for (const [wire, ends] of [[still, lineOf(0, 0)], [fast, lineOf(12, 7)]] as const) for (const end of [0, 1] as const) wire.hold(end, ends[end]);
+    for (let i = 0; i < 120; i++) move([still, fast], []);
+    // Pull the second one through where the first one hangs.
+    for (const end of [0, 1] as const) fast.hold(end, lineOf(-14, 7)[end]);
+    let least = Infinity;
+    for (let i = 0; i < 40; i++) {
+      move([still, fast], []);
+      least = Math.min(least, gap(still, fast));
+    }
+    expect(least).toBeGreaterThan(0.5);
+    const at = (wire: Wire) => [2, 14, 25].map((i) => wire.point(i).map((v) => Math.round(v * 100) / 100 + 0));
+    expect({ still: at(still), fast: at(fast) }).toMatchInlineSnapshot(`
+      {
+        "fast": [
+          [
+            -36.29,
+            59.39,
+            -0.5,
+          ],
+          [
+            8.84,
+            45.2,
+            1.42,
+          ],
+          [
+            50.11,
+            59.42,
+            2.44,
+          ],
+        ],
+        "still": [
+          [
+            -43.23,
+            59.4,
+            -1.87,
+          ],
+          [
+            1.86,
+            44.65,
+            -1.31,
+          ],
+          [
+            42.97,
+            59.41,
+            0.22,
+          ],
+        ],
+      }
+    `);
+  });
+});
+
+test("an end can be longer and thicker than a plug", () => {
+  const tip = { length: 62, radius: 4 };
+  const wire = new Wire(150, [{ at: [0, 8.5, 0], up: [0, 1, 0] }, lying(120, 60, -1)], 2, [tip, PLUG]);
+  wire.hold(0, { at: [0, 8.5, 0], up: [0, 1, 0] }, true);
+  settle(wire);
+  expect(wire.point(1)[1]).toBeCloseTo(70.5, 1);
+  expect(wire.pose(0).up[1]).toBeCloseTo(1, 3);
+  expect(wire.links[0]).toBe(62);
+  expect([0, 1, wire.links.length - 1].map((link) => wire.radius(link))).toEqual([4, WIRE_RADIUS, PLUG.radius]);
 });

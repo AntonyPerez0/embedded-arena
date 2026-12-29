@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Play, RotateCcw, Square } from "lucide-react";
 import type { BenchScene } from "../bench/scene.ts";
-import { readBoard, remove, turnPart, BoardError, describe, type Board } from "../circuit/board.ts";
+import { readBoard, remove, replacePart, turnPart, BoardError, describe, type Board, type Lead, type Part } from "../circuit/board.ts";
+import { buzz } from "../bench/click.ts";
 import { CodeEditor } from "../components/CodeEditor";
 import { Connections } from "../components/Connections";
+import { LOGIC_START, LogicPanel, Meter, SCOPE_START, ScopePanel, SupplyPanel } from "../components/Instruments";
+import { drawScope } from "../components/screens.ts";
+import { deadPin } from "../emulator/damage.ts";
 import type { Readings } from "../emulator/simulation.ts";
+import type { LogicFrame } from "../instruments/logic.ts";
+import type { ScopeFrame } from "../instruments/scope.ts";
 import { useTitle } from "../lib/title";
 import { getState, patchBench, useStore } from "../state/store";
 import type { Diagnostic } from "../toolchain/messages.ts";
@@ -22,6 +28,11 @@ type BenchControl = {
   press: (id: string, down: boolean) => Promise<void>;
   /** Bring all wires to rest at once. */
   settle: () => Promise<void>;
+  /** Destroy a part, as too much current does. */
+  burn: (id: string) => Promise<void>;
+  /** Show pictures on the instruments and displays, and what motors, servos and sensors do, until the next reading. */
+  values: (values: Record<string, number>) => Promise<void>;
+  screen: (id: string, pixels: number[]) => Promise<void>;
   /** Where a hole, a part or a wire's end ("wire1.0") is on the page, in pixels. */
   locate: (name: string) => { x: number; y: number } | null;
 };
@@ -34,6 +45,9 @@ declare global {
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 const LANGUAGES = { c: "C", cpp: "C++" } as const;
 const CONSOLE_LIMIT = 20_000;
+const NO_READINGS: Readings = { leds: {}, faults: [], values: {}, meter: null, supply: null };
+const TABS = { parts: "Parts", meter: "Multimeter", scope: "Oscilloscope", logic: "Logic analyzer", supply: "Bench supply" } as const;
+type Tab = keyof typeof TABS;
 
 export default function Bench() {
   useTitle("Bench");
@@ -47,10 +61,18 @@ export default function Bench() {
   const [failure, setFailure] = useState("");
   const [serial, setSerial] = useState("");
   const [speed, setSpeed] = useState(1);
-  const [readings, setReadings] = useState<Readings>({ leds: {}, faults: [] });
+  const [readings, setReadings] = useState(NO_READINGS);
   const [pressed, setPressed] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
+  /** The 3D view opens after the page, and then has to be told what it shows. */
+  const [opened, setOpened] = useState(false);
+  const [tab, setTab] = useState<Tab>("parts");
+  const [scopeState, setScopeState] = useState(SCOPE_START);
+  const [scopeFrame, setScopeFrame] = useState<ScopeFrame | null>(null);
+  const [logicSettings, setLogicSettings] = useState(LOGIC_START);
+  const [logicFrame, setLogicFrame] = useState<LogicFrame | null>(null);
+  const [pixels, setPixels] = useState<Record<string, number>>({});
   const [goTo, setGoTo] = useState<{ line: number; column: number } | null>(null);
 
   const send = useCallback((request: Request) => worker.current?.postMessage(request), []);
@@ -84,6 +106,17 @@ export default function Bench() {
         case "serial": return setSerial((before) => (before + data.text.replaceAll("\r\n", "\n")).slice(-CONSOLE_LIMIT));
         case "speed": return setSpeed(data.speed);
         case "readings": return setReadings(data.readings);
+        case "scope": return setScopeFrame(data.frame);
+        case "logic": return setLogicFrame(data.frame);
+        case "screen":
+          scene.current?.setScreen(data.id, data.pixels);
+          return setPixels(({ [data.id]: _, ...others }) => (data.pixels ? { ...others, [data.id]: data.pixels.reduce((sum, byte) => sum + byte.toString(2).replaceAll("0", "").length, 0) } : others));
+        case "damage": {
+          const { id, why, pin } = data.damage;
+          const { board: now } = getState().bench;
+          const hurt = (part: Part): Part => (pin === undefined ? { ...part, broken: why } : { ...part, dead: [...(part.dead ?? []), pin] });
+          return patchBench({ board: { ...now, parts: now.parts.map((part) => (part.id === id ? hurt(part) : part)) } });
+        }
       }
     };
     return () => made.terminate();
@@ -94,7 +127,26 @@ export default function Bench() {
     scene.current?.setBoard(board);
     setPressed((before) => ([...before].every((id) => board.parts.some((part) => part.id === id)) ? before : new Set([...before].filter((id) => board.parts.some((part) => part.id === id)))));
   }, [board, send]);
-  useEffect(() => scene.current?.setLeds(readings.leds), [readings]);
+  useEffect(() => scene.current?.setReadings(readings), [readings, opened]);
+  useEffect(() => buzz(readings.values, board), [readings, board]);
+  useEffect(() => () => buzz({}, null), []);
+  const has = (start: string) => (Object.keys(board.leads) as Lead[]).some((lead) => lead.startsWith(start));
+  const shows = { meter: tab === "meter" || board.meter !== "off" || has("meter"), scope: tab === "scope" || has("scope"), logic: tab === "logic" || has("logic"), supply: tab === "supply" || board.supply.on || has("supply") };
+  const shown = Object.entries(shows).filter(([, isShown]) => isShown).map(([name]) => name).join();
+  useEffect(() => scene.current?.showInstruments(shown.split(",")), [shown, opened]);
+  useEffect(() => send({ type: "scope", settings: shows.scope ? scopeState.settings : null }), [send, shows.scope, scopeState.settings]);
+  useEffect(() => send({ type: "logic", settings: shows.logic ? logicSettings : null }), [send, shows.logic, logicSettings]);
+  // The scope on the bench shows its picture whether or not its panel is open.
+  const [screen] = useState(() => Object.assign(document.createElement("canvas"), { width: 800, height: 640 }));
+  useEffect(() => {
+    if (!shows.scope) return;
+    drawScope(screen, scopeFrame, scopeState.view);
+    scene.current?.setScope(screen);
+  }, [screen, shows.scope, scopeFrame, scopeState.view, opened]);
+  const replace = (id: string) => {
+    send({ type: "replace", id });
+    change(replacePart(getState().bench.board, id));
+  };
   useEffect(() => scene.current?.select(selected), [selected]);
 
   const run = () => {
@@ -109,12 +161,30 @@ export default function Bench() {
   return (
     <div className="bench-page">
       <div className="bench-left">
-        <SceneView scene={scene} events={{ onBoard: change, onPress: press, onSelect: setSelected, onProblem: setProblem }} selected={selected} board={board} onChange={change} onProblem={setProblem} />
-        <div className="bench-notes" aria-live="polite">
+        <SceneView scene={scene} events={{ onBoard: change, onPress: press, onSelect: setSelected, onProblem: setProblem }} onOpen={() => setOpened(true)} selected={selected} board={board} onChange={change} onProblem={setProblem} />
+        <div className="bench-notes" aria-live="polite" role="region" aria-label="Messages" tabIndex={0}>
           {problem && <p className="bench-problem">{problem}</p>}
+          {board.parts.flatMap((part) => [
+            ...(part.broken === undefined ? [] : [{ id: part.id, why: part.broken, offer: "Put in a new one" }]),
+            ...(part.dead ?? []).map((pin, i) => ({ id: part.id, why: deadPin(pin), offer: i === 0 ? "Put in a new Pico" : null })),
+          ]).map(({ id, why, offer }) => (
+            <div key={why} className="bench-problem bench-damage">
+              <p>{why}</p>
+              {offer && <button className="btn btn-sm" onClick={() => replace(id)}>{offer}</button>}
+            </div>
+          ))}
           {readings.faults.map((fault) => <p key={fault} className="bench-problem bench-fault">{fault}</p>)}
         </div>
-        <Connections board={board} readings={readings} pressed={pressed} selected={selected} onBoard={change} onPress={press} onSelect={setSelected} />
+        <div className="bench-panel">
+          <Tabs tab={tab} onTab={setTab} />
+          <div role="tabpanel" id="bench-tool" aria-labelledby={`tab-${tab}`} className="bench-tool">
+            {tab === "parts" && <Connections board={board} readings={readings} pixels={pixels} pressed={pressed} selected={selected} onBoard={change} onPress={press} onSelect={setSelected} onReplace={replace} />}
+            {tab === "meter" && <Meter board={board} readings={readings} onBoard={change} />}
+            {tab === "scope" && <ScopePanel board={board} onBoard={change} frame={scopeFrame} state={scopeState} onState={setScopeState} onArm={() => send({ type: "arm" })} />}
+            {tab === "logic" && <LogicPanel board={board} onBoard={change} frame={logicFrame} settings={logicSettings} onSettings={setLogicSettings} />}
+            {tab === "supply" && <SupplyPanel board={board} readings={readings} onBoard={change} />}
+          </div>
+        </div>
       </div>
       <div className="bench-right">
         <div className="row-between">
@@ -163,6 +233,26 @@ export default function Bench() {
   );
 }
 
+/** One tab stop for all tabs, and the arrow keys to move between them. */
+function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
+  const names = Object.keys(TABS) as Tab[];
+  const onKey = (event: KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = names[(names.indexOf(tab) + step + names.length) % names.length];
+    onTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+  return (
+    <div role="tablist" aria-label="Bench tools" className="bench-tabs" onKeyDown={onKey}>
+      {names.map((name) => (
+        <button key={name} role="tab" id={`tab-${name}`} aria-selected={name === tab} aria-controls="bench-tool" tabIndex={name === tab ? 0 : -1} className="btn btn-sm btn-ghost" onClick={() => onTab(name)}>{TABS[name]}</button>
+      ))}
+    </div>
+  );
+}
+
 type SceneProps = {
   scene: { current: BenchScene | null };
   events: { onBoard: (board: Board) => void; onPress: (id: string, down: boolean) => void; onSelect: (id: string | null) => void; onProblem: (text: string) => void };
@@ -170,14 +260,15 @@ type SceneProps = {
   selected: string | null;
   onChange: (board: Board) => void;
   onProblem: (text: string) => void;
+  onOpen: () => void;
 };
 
 /** The 3D view. The page works without it, for example when the browser has no WebGL. */
-function SceneView({ scene, events, board, selected, onChange, onProblem }: SceneProps) {
+function SceneView({ scene, events, board, selected, onChange, onProblem, onOpen }: SceneProps) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
-  const latest = useRef(events);
-  latest.current = events;
+  const latest = useRef({ ...events, onOpen });
+  latest.current = { ...events, onOpen };
 
   useEffect(() => {
     let closed = false;
@@ -196,6 +287,7 @@ function SceneView({ scene, events, board, selected, onChange, onProblem }: Scen
         const view = opened;
         scene.current = view;
         view.setBoard(getState().bench.board);
+        latest.current.onOpen();
         const drawn = () => new Promise<void>((done) => setTimeout(() => void view.settled().then(done), 30));
         window.bench = {
           camera: (from, to, fieldOfView) => (view.view(from, to, fieldOfView), drawn()),
@@ -203,7 +295,14 @@ function SceneView({ scene, events, board, selected, onChange, onProblem }: Scen
             latest.current.onBoard(readBoard(next));
             await drawn();
           },
-          light: (leds) => (view.setLeds(leds), drawn()),
+          light: (leds) => (view.setReadings({ ...NO_READINGS, leds }), drawn()),
+          values: (values) => (view.setReadings({ ...NO_READINGS, values }), drawn()),
+          screen: (id, pixels) => (view.setScreen(id, Uint8Array.from(pixels)), drawn()),
+          burn: (id) => {
+            const { board: now } = getState().bench;
+            latest.current.onBoard({ ...now, parts: now.parts.map((part) => (part.id === id ? { ...part, broken: "Destroyed for a picture." } : part)) });
+            return drawn();
+          },
           press: (id, down) => (latest.current.onPress(id, down), drawn()),
           settle: () => (view.hurry(), drawn()),
           locate: (name) => view.locate(name),

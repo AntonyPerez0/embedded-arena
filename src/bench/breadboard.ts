@@ -4,7 +4,7 @@ import {
 import { BREADBOARD, COLUMNS, HOLES, PITCH, RAILS, rowX } from "../circuit/board.ts";
 import { onBench } from "./light.ts";
 import { group, mesh, outline, printOnto, raise } from "./shapes.ts";
-import { clouds, draw } from "./textures.ts";
+import { clouds, draw, randomFrom, speckle } from "./textures.ts";
 
 const { width: W, depth: D, height: H } = BREADBOARD;
 /** The width of the rim, which has round edges. The printed face lies within it. */
@@ -16,18 +16,67 @@ const SHAFT = 1.04;
 const SEAM_Z = 18.35;
 const TRENCH = 2.9;
 
-/** The board's face, as printed: 25 dots for each millimetre. */
+/** Scratches and scuffs that years on a bench leave, the same ones on the print and on its shine. */
+function scratches(g: CanvasRenderingContext2D, color: (strength: number, dark: boolean) => string) {
+  const random = randomFrom(23);
+  g.lineCap = "round";
+  for (let i = 0; i < 260; i++) {
+    const [x, z] = [(random() - 0.5) * W, (random() - 0.5) * D];
+    const turn = (random() - 0.5) * 1.4 + (random() < 0.3 ? 1.57 : 0);
+    const long = 1 + random() ** 4 * 34;
+    g.strokeStyle = color(0.25 + random() * 0.75, random() < 0.35);
+    g.lineWidth = 0.03 + random() ** 3 * 0.12;
+    g.beginPath();
+    g.moveTo(x, z);
+    g.quadraticCurveTo(x + Math.cos(turn) * long * 0.5 + random() - 0.5, z + Math.sin(turn) * long * 0.5 + random() - 0.5, x + Math.cos(turn) * long, z + Math.sin(turn) * long);
+    g.stroke();
+  }
+  // Rubbed patches, made of many short strokes.
+  for (let i = 0; i < 9; i++) {
+    const [x, z] = [(random() - 0.5) * W * 0.95, (random() - 0.5) * D * 0.95];
+    const turn = random() * 3;
+    for (let k = 0; k < 34; k++) {
+      const [px, pz] = [x + (random() - 0.5) * 11, z + (random() - 0.5) * 5];
+      g.strokeStyle = color(0.2 + random() * 0.3, false);
+      g.lineWidth = 0.05 + random() * 0.08;
+      g.beginPath();
+      g.moveTo(px, pz);
+      g.lineTo(px + Math.cos(turn) * (1 + random() * 3), pz + Math.sin(turn) * (1 + random() * 3));
+      g.stroke();
+    }
+  }
+}
+
+/** The board's face as it is after some years: the print, a little yellowing, and dirt where plugs have been pushed in. 25 dots for each millimetre. */
 function face() {
   const scale = 4096 / W;
   return draw(4096, Math.round(D * scale), (g) => {
-    g.fillStyle = "#efece4";
+    g.fillStyle = "#ebe7dc";
     g.fillRect(0, 0, 4096, 4096);
     g.setTransform(scale, 0, 0, scale, (W / 2) * scale, (D / 2) * scale);
+    const random = randomFrom(41);
+    const stain = (x: number, z: number, r: number, color: string, strength: number) => {
+      const fade = g.createRadialGradient(x, z, 0, x, z, r);
+      fade.addColorStop(0, `rgba(${color},${strength})`);
+      fade.addColorStop(0.5, `rgba(${color},${strength * 0.5})`);
+      fade.addColorStop(1, `rgba(${color},0)`);
+      g.fillStyle = fade;
+      g.fillRect(x - r, z - r, 2 * r, 2 * r);
+    };
+    // The sun has reached one end for longer than the other.
+    const sun = g.createLinearGradient(-W / 2, 0, W / 2, D / 3);
+    sun.addColorStop(0, "rgba(214,196,146,0.03)");
+    sun.addColorStop(1, "rgba(214,192,132,0.26)");
+    g.fillStyle = sun;
+    g.fillRect(-W / 2, -D / 2, W, D);
+    for (let i = 0; i < 26; i++) stain((random() - 0.5) * W, (random() - 0.5) * D, 6 + random() * 16, random() < 0.6 ? "150,138,112" : "255,253,246", 0.05 + random() * 0.07);
     g.textAlign = "center";
     g.textBaseline = "middle";
     const print = (text: string, x: number, z: number, size: number, weight = 500) => {
       g.font = `${weight} ${size}px "Inter Variable", Arial, sans-serif`;
-      g.fillText(text, x, z);
+      g.globalAlpha = 0.72 + random() * 0.28;
+      g.fillText(text, x + (random() - 0.5) * 0.06, z);
+      g.globalAlpha = 1;
     };
     g.fillStyle = "#4a4a48";
     for (const side of [1, -1]) {
@@ -46,13 +95,42 @@ function face() {
       g.lineTo(rowX(62.4), z + outer * 1.72);
       g.stroke();
       for (const x of [rowX(1.15), rowX(62.85)]) print(positive ? "+" : "−", x, z, 2.9, 600);
+      // The ink has come off in specks, more where hands rest.
+      for (let i = 0; i < 260; i++) {
+        g.fillStyle = `rgba(235,231,220,${0.15 + random() * 0.45})`;
+        g.beginPath();
+        g.ellipse((random() - 0.5) * W, z + outer * 1.72 + (random() - 0.5) * 0.4, 0.03 + random() ** 4 * 0.3, 0.02 + random() * 0.05, 0, 0, 7);
+        g.fill();
+      }
     }
+    // Fingers and plugs leave grey around the holes, most in the middle rows.
+    for (const { x, z } of HOLES.values()) {
+      const use = random() ** 2.2 * (1 - 0.6 * Math.abs(x / W) * 2);
+      if (use < 0.12) continue;
+      stain(x + (random() - 0.5) * 0.4, z + (random() - 0.5) * 0.4, 1.35 + use * 0.9, "88,78,62", 0.16 + use * 0.6);
+    }
+    scratches(g, (strength, dark) => (dark ? `rgba(96,88,72,${strength * 0.34})` : `rgba(255,255,252,${strength * 0.5})`));
   });
+}
+
+/** How rough the face is: satin from the mould, polished by hands in places, dull where it is scuffed. */
+function finish() {
+  const scale = 2048 / W;
+  const map = draw(2048, Math.round(D * scale), (g) => {
+    g.fillStyle = "rgb(150,150,150)";
+    g.fillRect(0, 0, 2048, 2048);
+    g.globalAlpha = 0.55;
+    g.drawImage(clouds(512, 140, 120, 5, 5).image as HTMLCanvasElement, 0, 0, 2048, 2048);
+    g.globalAlpha = 1;
+    g.setTransform(scale, 0, 0, scale, (W / 2) * scale, (D / 2) * scale);
+    scratches(g, (strength, dark) => (dark ? `rgba(60,60,60,${strength * 0.6})` : `rgba(235,235,235,${strength * 0.8})`));
+  }, false);
+  return map;
 }
 
 /** A flat sheet with rectangular openings, cut along every edge of every opening, so that no two triangles leave a gap between them. */
 function sheetWithout(openings: { x: number; z: number; width: number; depth: number }[], width: number, depth: number) {
-  const cutsAlong = (size: number, edges: number[]) => [...new Set([-size / 2, size / 2, ...edges].map((v) => Math.round(v * 1e4) / 1e4))].sort((a, b) => a - b);
+  const cutsAlong = (size: number, edges: number[]) => [...new Set([-size / 2, size / 2, ...edges].sort((a, b) => a - b))].filter((v, i, all) => i === 0 || v - all[i - 1] > 1e-3);
   const xs = cutsAlong(width, openings.flatMap((o) => [o.x - o.width / 2, o.x + o.width / 2]));
   const zs = cutsAlong(depth, openings.flatMap((o) => [o.z - o.depth / 2, o.z + o.depth / 2]));
   const index: number[] = [];
@@ -114,13 +192,15 @@ function clipGeometry() {
 }
 
 export function buildBreadboard(): Group {
-  const grain = clouds(256, 150, 90, 5, 8);
-  const plastic = onBench(new MeshPhysicalMaterial({ map: face(), roughnessMap: grain, roughness: 0.78, bumpMap: grain, bumpScale: 0.25, specularIntensity: 0.75 }));
-  const bare = onBench(new MeshStandardMaterial({ color: "#efece4", roughness: 0.5 }));
+  const surface = finish();
+  const plastic = onBench(new MeshPhysicalMaterial({ map: face(), roughnessMap: surface, roughness: 0.95, bumpMap: surface, bumpScale: 0.3, specularIntensity: 0.8 }));
+  const grain = speckle().clone();
+  grain.repeat.set(0.06, 0.06);
+  const bare = onBench(new MeshStandardMaterial({ color: "#e6e1d3", roughness: 0.52, bumpMap: grain, bumpScale: 0.12 }));
   const dark = onBench(new MeshStandardMaterial({ color: "#c9c5ba", roughness: 0.7 }));
   const metal = onBench(new MeshStandardMaterial({ color: "#a8a294", metalness: 0.85, roughness: 0.34 }));
   // Little light finds its way down a hole.
-  const shaft = onBench(new MeshStandardMaterial({ color: "#efece4", roughness: 0.5, vertexColors: true }));
+  const shaft = onBench(new MeshStandardMaterial({ color: "#e6e1d3", roughness: 0.5, vertexColors: true }));
 
   const cuts = [
     { z: 0, width: W - 6, depth: TRENCH, deep: 5 },
@@ -133,13 +213,12 @@ export function buildBreadboard(): Group {
   ];
   // The sheet reaches over the rim's inner edge, which is round too.
   const skin = printOnto(sheetWithout(openings, W - EDGE, D - EDGE), -W / 2, -D / 2, W, D);
-  // The roughness and the bumps follow the same coordinates as the print, so they repeat often.
-  grain.repeat.set(9, 3);
 
   // The body is hollow at the top: a rim with the wall below it. The skin closes it.
   const rim = outline(new Shape(), 0, 0, W, D, 1.2);
   rim.holes.push(outline(new Path(), 0, 0, W - 2 * EDGE, D - 2 * EDGE, 0.01));
-  const board = group(mesh(skin, plastic, 0, H), mesh(raise(rim, H, 0.4), bare));
+  // A second skin just below the first, a little aside, so that nothing dark shows through where triangles meet.
+  const board = group(mesh(skin, plastic, 0, H), mesh(skin, bare, 0.03, H - 0.012), mesh(raise(rim, H, 0.4), bare));
 
   for (const { z, width, depth, deep } of cuts) {
     for (const side of [-1, 1]) {

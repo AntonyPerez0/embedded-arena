@@ -3,6 +3,7 @@ import type { WireColor } from "../circuit/board.ts";
 import { PLUG, WIRE_RADIUS, type Pose, type Wire } from "../physics/wire.ts";
 import { onBench } from "./light.ts";
 import { block, group, mesh, outline, raise } from "./shapes.ts";
+import { speckle } from "./textures.ts";
 
 const COLORS: Record<WireColor, string> = {
   black: "#1b1b1c", brown: "#5d3420", red: "#b81d18", orange: "#dc5f12", yellow: "#e5b80f", green: "#23833a", blue: "#1c51a6", purple: "#643a93", grey: "#85878a", white: "#e4e3de",
@@ -10,29 +11,64 @@ const COLORS: Record<WireColor, string> = {
 const SIDES = 12;
 const PER_LINK = 3;
 
-const housing = onBench(new MeshStandardMaterial({ color: "#1c1c1e", roughness: 0.48 }));
+// Nylon filled with glass fibre: black, with a fine sandy skin that is rubbed paler along the edges.
+const housing = onBench(new MeshStandardMaterial({ color: "#26262a", roughness: 0.62, bumpMap: plugGrain(), bumpScale: 0.35, vertexColors: true }));
 const metal = onBench(new MeshStandardMaterial({ color: "#d2b377", metalness: 1, roughness: 0.3 }));
-const inside = onBench(new MeshStandardMaterial({ color: "#b9b7b0", metalness: 1, roughness: 0.42 }));
+const inside = onBench(new MeshStandardMaterial({ color: "#c2b38a", metalness: 0.9, roughness: 0.36 }));
+const shade = onBench(new MeshStandardMaterial({ color: "#060607", roughness: 0.9 }));
 
-/** A Dupont plug: a square black housing, a small window that shows the crimp's latch, and a gilt pin. It stands on the pin's side. */
+function plugGrain() {
+  const grain = speckle().clone();
+  // The housing's texture coordinates are in millimetres.
+  grain.repeat.set(1 / 7, 1 / 7);
+  return grain;
+}
+
+const plugShape = (() => {
+  let made: BufferGeometry | undefined;
+  return () => {
+    if (made) return made;
+    const side = 2 * PLUG.radius - 0.06;
+    // Cut the window through the housing, seen from the side.
+    const shape = outline(new Shape(), 0, 0, side, PLUG.length, 0.22);
+    shape.holes.push(outline(new Path(), 0, 0.6, 1.15, 3.1, 0.12));
+    made = raise(shape, side, 0.14);
+    const { normal, position } = made.attributes;
+    const color = new Float32Array(position.count * 3);
+    for (let i = 0; i < position.count; i++) {
+      const flat = Math.max(Math.abs(normal.getX(i)), Math.abs(normal.getY(i)), Math.abs(normal.getZ(i)));
+      color.fill(flat < 0.95 ? 1.9 : 0.92 + 0.16 * Math.sin(position.getZ(i) * 1.7 + position.getX(i)), 3 * i, 3 * i + 3);
+    }
+    made.setAttribute("color", new Float32BufferAttribute(color, 3));
+    made.rotateX(Math.PI / 2);
+    made.translate(0, PLUG.length / 2, -side / 2);
+    return made;
+  };
+})();
+
+/** A Dupont plug: a square black housing with a moulding line, a window that shows the crimp's latch, and a gilt pin. It stands on the pin's side. */
 function buildPlug(): Group {
   const side = 2 * PLUG.radius - 0.06;
-  // Cut the window through the housing, seen from the side.
-  const shape = outline(new Shape(), 0, 0, side, PLUG.length, 0.22);
-  shape.holes.push(outline(new Path(), 0, 0.6, 1.15, 3.1, 0.12));
-  const body = raise(shape, side, 0.12);
-  body.rotateX(Math.PI / 2);
-  body.translate(0, PLUG.length / 2, -side / 2);
+  const latch = mesh(block(0.8, 0.16, 2.1, 0.04, 0.06), inside, 0, 7.7, 0.82);
+  latch.rotation.x = Math.PI / 2 - 0.16;
+  const seam = [-1, 1].map((way) => mesh(block(0.05, PLUG.length - 0.8, 0.09, 0.015, 0.01), housingPlain, (way * side) / 2, 0.4));
   return group(
-    mesh(body, housing),
-    mesh(block(1.3, 7, 1.25, 0.05), inside, 0, 4),
+    mesh(plugShape(), housing),
+    ...seam,
+    mesh(block(1.12, 6.4, 1.1, 0.05), shade, 0, 4.2),
+    // The box of the crimp, with its latch bent up and the edge that it catches on.
+    mesh(block(0.92, 1.3, 1.5, 0.06, 0.12), inside, 0, 8),
+    mesh(block(0.98, 0.5, 1.45, 0.06, 0.12), inside, 0, 6.05),
+    latch,
     mesh(block(0.6, 6.2, 0.6, 0.12, 0.05), metal, 0, -6),
   );
 }
+const housingPlain = onBench(new MeshStandardMaterial({ color: "#3a3a3e", roughness: 0.6 }));
 
 export type WireModel = { root: Group; plugs: [Group, Group]; update: (wire: Wire) => void };
 
-export function buildWire(color: WireColor, wire: Wire): WireModel {
+/** `ends` are what sits at both ends of the wire, standing on the tip. Without one it is a plug. */
+export function buildWire(color: string, wire: Wire, ends: [Group?, Group?] = []): WireModel {
   const nodes = wire.points.length / 3 - 2;
   const rings = (nodes - 1) * PER_LINK + 1;
   const position = new Float32BufferAttribute(new Float32Array(rings * SIDES * 3), 3).setUsage(DynamicDrawUsage);
@@ -48,9 +84,9 @@ export function buildWire(color: WireColor, wire: Wire): WireModel {
   geometry.setIndex(index);
   geometry.setAttribute("position", position);
   geometry.setAttribute("normal", normal);
-  const insulation = mesh(geometry, onBench(new MeshPhysicalMaterial({ color: COLORS[color], roughness: 0.42, clearcoat: 0.15, clearcoatRoughness: 0.5 })));
+  const insulation = mesh(geometry, onBench(new MeshPhysicalMaterial({ color: COLORS[color as WireColor] ?? color, roughness: 0.42, clearcoat: 0.15, clearcoatRoughness: 0.5 })));
   insulation.frustumCulled = false;
-  const plugs: [Group, Group] = [buildPlug(), buildPlug()];
+  const plugs: [Group, Group] = [ends[0] ?? buildPlug(), ends[1] ?? buildPlug()];
   const root = group(insulation, ...plugs);
 
   const at = new Vector3();

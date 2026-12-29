@@ -1,5 +1,7 @@
 import type { Board } from "../circuit/board.ts";
-import type { Readings } from "../emulator/simulation.ts";
+import type { Damage, Readings } from "../emulator/simulation.ts";
+import type { LogicFrame, LogicSettings } from "../instruments/logic.ts";
+import type { ScopeFrame, ScopeSettings } from "../instruments/scope.ts";
 import type { Diagnostic } from "../toolchain/messages.ts";
 
 export type Language = "c" | "cpp";
@@ -8,6 +10,13 @@ export type Language = "c" | "cpp";
 export type Request =
   | { type: "board"; board: Board }
   | { type: "press"; id: string; down: boolean }
+  /** Put a new part in the place of one that was destroyed. */
+  | { type: "replace"; id: string }
+  /** What the scope or the analyzer is set to, or null while nobody looks at it. */
+  | { type: "scope"; settings: ScopeSettings | null }
+  | { type: "logic"; settings: LogicSettings | null }
+  /** Wait for the next single shot. */
+  | { type: "arm" }
   | { type: "run"; code: string; language: Language }
   | { type: "stop" }
   | { type: "reset" }
@@ -28,4 +37,9 @@ export type Event =
   | { type: "serial"; text: string }
   /** Simulated time over real time, lately. */
   | { type: "speed"; speed: number }
-  | { type: "readings"; readings: Readings };
+  | { type: "readings"; readings: Readings }
+  | { type: "damage"; damage: Damage }
+  /** A display shows something else: one byte for each column of eight pixels, or null when it is dark. */
+  | { type: "screen"; id: string; pixels: Uint8Array | null }
+  | { type: "scope"; frame: ScopeFrame }
+  | { type: "logic"; frame: LogicFrame };

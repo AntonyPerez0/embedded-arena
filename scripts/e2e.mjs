@@ -1,6 +1,7 @@
 // Drives the built site in Chromium the way a learner would. Each journey is an async function that throws when something is wrong.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
 import { withSite } from "./serve.mjs";
 
 const AxeBuilder = createRequire(import.meta.url)("@axe-core/playwright").default;
@@ -17,11 +18,23 @@ async function openBench(page, url) {
   await page.waitForFunction(() => window.bench && !document.querySelector('[aria-busy="true"]'));
 }
 
+/** Opens the Bench in a browser without WebGL. Everything has to work there too, and it is much quicker. */
+async function openFlat(page, url) {
+  await page.addInitScript(() => {
+    const { getContext } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+      return /webgl/.test(kind) ? null : getContext.call(this, kind, ...rest);
+    };
+  });
+  await page.goto(`${url}/bench/`);
+  await page.getByText("The 3D view could not open in this browser.").waitFor();
+}
+
 /** Fills in the form of the connections panel and sends it with the Enter key. */
 async function connect(page, part, detail, ...holes) {
   const panel = page.getByRole("region", { name: "Parts and connections" });
   await panel.getByRole("combobox", { name: "Part" }).selectOption({ label: part });
-  if (detail) await panel.getByRole("combobox", { name: part === "Resistor" ? "Value" : "Colour" }).selectOption({ label: detail });
+  if (detail) await panel.getByRole("combobox", { name: /^(Value|Colour|Type)$/ }).selectOption({ label: detail });
   const fields = panel.getByRole("textbox");
   for (const [i, hole] of holes.entries()) await fields.nth(i).fill(hole);
   await (holes.length ? fields.first() : panel.getByRole("button", { name: "Put on the mat" })).press("Enter");
@@ -49,6 +62,32 @@ async function hand(page, url) {
   };
   const where = (name, text) => page.getByRole("row", { name: new RegExp(name) }).getByText(text, { exact: true }).waitFor();
   return { at, settle, drag, between, where };
+}
+
+/** Opens one of the tabs below the 3D view. */
+const tool = (page, name) => page.getByRole("tab", { name }).click();
+
+/** Touches a point with an instrument's lead, from the keyboard. */
+async function touch(page, label, point) {
+  await page.getByRole("textbox", { name: label }).fill(point);
+  await page.getByRole("textbox", { name: label }).press("Enter");
+}
+
+/** Waits until the text of an element fits a pattern. */
+async function shows(page, selector, pattern) {
+  try {
+    await page.waitForFunction(([selector, source]) => new RegExp(source).test(document.querySelector(selector)?.textContent ?? ""), [selector, pattern.source], { timeout: 30_000 });
+  } catch {
+    throw new Error(`${selector} says "${await page.locator(selector).first().textContent({ timeout: 1000 }).catch(() => "nothing")}", not ${pattern}`);
+  }
+}
+
+/** Puts a program in the editor and runs it. */
+async function runProgram(page, text) {
+  await page.getByRole("textbox", { name: "Program" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(text);
+  await page.getByRole("button", { name: /run$/i }).click();
 }
 
 const reading = (page, led, pattern) => page.waitForFunction(
@@ -89,7 +128,7 @@ const journeys = {
     await reading(page, "led1", /^Dark$/);
     await reading(page, "led1", /^Lit clearly/);
     await page.getByLabel("Serial output").getByText("off").waitFor();
-    await page.getByRole("button", { name: "Read out the LEDs" }).click();
+    await page.getByRole("button", { name: "Read everything out" }).click();
     await page.getByRole("status").getByText("Red LED led1:").waitFor({ state: "attached" });
     await page.getByRole("button", { name: "Stop" }).click();
     await reading(page, "led1", /^Dark$/);
@@ -180,29 +219,184 @@ const journeys = {
     await page.waitForTimeout(1500);
     assert.equal(await frames(), before);
   },
+  async "bench 3D: touch a hole with a probe, and turn a knob to its stop"(page, url) {
+    const { at, settle, drag } = await hand(page, url);
+    await connect(page, "Potentiometer 10 kΩ", null, "e40");
+    await connect(page, "Jumper wire", "Red", "3V3", "a40");
+    await connect(page, "Jumper wire", "Black", "a42", "GND");
+    await connect(page, "Jumper wire", "Green", "a41", "a55");
+    await tool(page, "Multimeter");
+    await page.getByLabel("Dial").selectOption({ label: "Volts, steady (V⎓)" });
+    await page.evaluate(() => window.bench.camera([60, 230, 210], [55, 0, 25], 34));
+    await settle();
+    await drag("meter.black", "top-10");
+    await page.waitForFunction(() => /^top-1[01]$|^top-9$/.test([...document.querySelectorAll(".lead-field input")][1].value));
+    await touch(page, "Black probe on", "GND");
+    await drag("meter.red", "d55");
+    await page.waitForFunction(() => [...document.querySelectorAll(".lead-field input")][0].value === "d55");
+    await shows(page, "[data-meter]", /^1\.6[45]\d V$/);
+    // The wires in front of the knob are in the way of the hand, so look from behind.
+    await page.evaluate(() => window.bench.camera([55, 150, -190], [55, 5, -10], 34));
+    // The knob stops at the end of its track, however far the hand goes on.
+    const knob = await at("pot1.knob");
+    await page.mouse.move(knob.x, knob.y);
+    await page.mouse.down();
+    await page.mouse.move(knob.x + 60, knob.y);
+    await page.mouse.move(knob.x + 260, knob.y);
+    await page.mouse.up();
+    await shows(page, "[data-meter]", /^0\.\d\d\d mV$/);
+    await tool(page, "Parts");
+    await shows(page, '[data-now="pot1"]', /^At 100 %$/);
+  },
+  async "bench failure: an LED without a resistor burns out, and a new one works"(page, url) {
+    await page.setViewportSize({ width: 1040, height: 660 });
+    await openBench(page, url);
+    await connect(page, "LED", "Red", "d29", "d30");
+    await connect(page, "Jumper wire", "Red", "3V3", "a29");
+    await connect(page, "Jumper wire", "Black", "a30", "GND");
+    await page.getByText(/The red LED led1 carried \d+ mA, and it is made for 20 mA\. .*burnt out/).waitFor({ timeout: 60_000 });
+    await reading(page, "led1", /^Destroyed$/);
+    await accessible(page, "bench with a burnt LED");
+    // What is broken stays broken after a reload, and the reason with it.
+    await page.reload();
+    await reading(page, "led1", /^Destroyed$/);
+    await page.getByRole("button", { name: "Remove red wire wire1" }).click();
+    await connect(page, "Resistor", "330 Ω", "e25", "e29");
+    await page.getByRole("button", { name: "Put in a new one" }).first().click();
+    await reading(page, "led1", /^Dark$/);
+    await connect(page, "Jumper wire", "Red", "3V3", "a25");
+    await reading(page, "led1", /^Lit clearly, 4\.\d mA$/);
+  },
+  async "bench meter: measure a voltage, a resistance and a current with the keyboard, and a short trips the supply"(page, url) {
+    await openFlat(page, url);
+    await connect(page, "Resistor", "1 kΩ", "e25", "e29");
+    await connect(page, "Resistor", "2.2 kΩ", "d29", "d33");
+    await connect(page, "Jumper wire", "Red", "3V3", "a25");
+    await connect(page, "Jumper wire", "Black", "a33", "GND");
+    await tool(page, "Multimeter");
+    await page.getByLabel("Dial").selectOption({ label: "Volts, steady (V⎓)" });
+    await touch(page, "Red probe on", "r1 second leg");
+    await touch(page, "Black probe on", "GND");
+    // 3.3 V x 2200 / 3200
+    await shows(page, "[data-meter]", /^2\.2[67]\d V$/);
+    await accessible(page, "multimeter");
+    // Take the supply away, and the two resistors in a row add up.
+    await tool(page, "Parts");
+    await page.getByRole("button", { name: "Remove red wire wire1" }).click();
+    await tool(page, "Multimeter");
+    await page.getByLabel("Dial").selectOption({ label: "Resistance (Ω)" });
+    await touch(page, "Red probe on", "a25");
+    await shows(page, "[data-meter]", /^3\.(19|20)\d kΩ$/);
+
+    // An ohmmeter that is left on a live circuit draws current from it.
+    await page.getByLabel("Dial").selectOption({ label: "Off" });
+    await tool(page, "Bench supply");
+    await touch(page, "Red (+) lead on", "b25");
+    await touch(page, "Black (−) lead on", "b33");
+    await page.getByRole("button", { name: "Switch output on" }).click();
+    await shows(page, "[data-supply]", /^5\.00 V, 0\.002 A, steady voltage/);
+    await accessible(page, "bench supply");
+    await touch(page, "Red (+) lead on", "c33");
+    await shows(page, "[data-supply]", /^0\.\d\d V, 0\.500 A, at its current limit/);
+    await page.getByText(/The bench supply is at its current limit of 500 mA/).waitFor();
+  },
+  async "bench scope: trigger on a pin's square wave, and decode the console with the analyzer"(page, url) {
+    await openFlat(page, url);
+    await connect(page, "Resistor", "10 kΩ", "e25", "e29");
+    await connect(page, "Jumper wire", "Yellow", "GP15", "a25");
+    await connect(page, "Jumper wire", "Black", "a29", "GND");
+    await runProgram(page, `#include <stdio.h>
+#include "pico/stdlib.h"
+#include "hardware/pwm.h"
+int main(void) {
+    stdio_init_all();
+    gpio_set_function(15, GPIO_FUNC_PWM);
+    uint slice = pwm_gpio_to_slice_num(15);
+    pwm_set_clkdiv(slice, 24);
+    pwm_set_wrap(slice, 999);
+    pwm_set_gpio_level(15, 250);
+    pwm_set_enabled(slice, true);
+    while (true) { putchar('K'); sleep_ms(3); }
+}
+`);
+    await page.getByText(/^Running /).waitFor({ timeout: 90_000 });
+    await tool(page, "Oscilloscope");
+    await page.getByRole("group", { name: "Channel 1" }).getByRole("textbox").fill("GP15");
+    await page.getByRole("group", { name: "Channel 1" }).getByRole("textbox").press("Enter");
+    await page.getByLabel("Time per division").selectOption({ label: "500 µs" });
+    await page.getByLabel("Mode").selectOption({ label: "Normal" });
+    await shows(page, "[data-trigger]", /^Triggered$/);
+    await shows(page, '[data-channel="1"]', /^3\.\d+ V peak to peak, .*, 1 kHz$/);
+    await page.getByRole("button", { name: "Cursors" }).click();
+    await page.getByRole("slider", { name: "Time 1" }).focus();
+    for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
+    await shows(page, "[data-cursors]", /^500 µs apart \(2 kHz\)/);
+    // A level that the signal never reaches gives no trigger, and a single shot waits.
+    await page.getByLabel("Trigger level").fill("8");
+    await shows(page, "[data-trigger]", /^No trigger$/);
+    await page.getByLabel("Trigger level").fill("1.5");
+    await page.getByLabel("Mode").selectOption({ label: "Single" });
+    await shows(page, "[data-trigger]", /^Single shot taken$/);
+    await accessible(page, "oscilloscope");
+
+    await tool(page, "Logic analyzer");
+    await touch(page, "D0 on", "GP0");
+    await page.getByRole("combobox", { name: "Decode" }).selectOption({ label: "UART" });
+    await page.getByRole("list", { name: "Decoded" }).getByText("0x4B 'K'").first().waitFor();
+    await accessible(page, "logic analyzer");
+  },
+  async "bench parts: a knob, a sensor and a motor from the keyboard"(page, url) {
+    await openFlat(page, url);
+    const now = (id, pattern) => shows(page, `[data-now="${id}"]`, pattern);
+    await connect(page, "Potentiometer 10 kΩ", null, "e40");
+    await now("pot1", /^At 50 %$/);
+    await page.getByRole("slider", { name: "Knob of pot1" }).focus();
+    await page.keyboard.press("End");
+    await now("pot1", /^At 100 %$/);
+    await page.keyboard.press("ArrowRight");
+    await now("pot1", /^At 100 %$/);
+    await connect(page, "Thermistor 10 kΩ (NTC)", null, "a50", "a52");
+    await now("ntc1", /^21\.0 °C$/);
+    await page.getByRole("button", { name: "Warm with a finger thermistor ntc1" }).press("Enter");
+    await now("ntc1", /^2[2-9]\.\d °C$/);
+    await connect(page, "DC motor", null, "a56", "a57");
+    await connect(page, "Jumper wire", "Red", "VBUS", "b56");
+    await connect(page, "Jumper wire", "Black", "GND", "b57");
+    await now("motor1", /^Turns \d{4,} times a minute$/);
+    await page.getByRole("button", { name: "Read everything out" }).click();
+    await page.getByRole("status").getByText(/Motor motor1: Turns/).waitFor({ state: "attached" });
+    await accessible(page, "bench with many parts");
+  },
 };
 
 const only = process.argv[2];
 const run = Object.entries(journeys).filter(([name]) => !only || name.includes(only));
+/** So many journeys at a time. Each one has a page of its own, and the software renderer takes a core or two. */
+const HANDS = Math.max(1, Math.floor(availableParallelism() / 2));
 let passed = 0;
 await withSite(async (url, browser) => {
-  for (const [name, journey] of run) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
-    const page = await context.newPage();
-    page.setDefaultTimeout(30_000);
-    const problems = [];
-    page.on("pageerror", (e) => problems.push(e.message));
-    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
-    try {
-      await journey(page, url);
-      assert.deepEqual(problems, [], "the page logged errors");
-      passed++;
-      console.log(`ok    ${name}`);
-    } catch (error) {
-      console.log(`FAIL  ${name}\n${error.stack}`);
+  const waiting = [...run];
+  const walk = async () => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
+      const [name, journey] = next;
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
+      const page = await context.newPage();
+      page.setDefaultTimeout(30_000);
+      const problems = [];
+      page.on("pageerror", (e) => problems.push(e.message));
+      page.on("console", (m) => m.type() === "error" && !m.text().startsWith("THREE.WebGLRenderer: ") && problems.push(m.text()));
+      try {
+        await journey(page, url);
+        assert.deepEqual(problems, [], "the page logged errors");
+        passed++;
+        console.log(`ok    ${name}`);
+      } catch (error) {
+        console.log(`FAIL  ${name}\n${error.stack}`);
+      }
+      await context.close();
     }
-    await context.close();
-  }
+  };
+  await Promise.all(Array.from({ length: HANDS }, walk));
 });
 console.log(`${passed} journeys passed, ${run.length - passed} failed`);
 process.exit(passed === run.length && passed > 0 ? 0 : 1);

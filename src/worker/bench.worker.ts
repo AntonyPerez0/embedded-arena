@@ -1,6 +1,8 @@
 // The bench's own thread: it compiles the learner's program and runs the simulation in step with real time.
 import { emptyBoard } from "../circuit/board.ts";
 import { Simulation } from "../emulator/simulation.ts";
+import type { LogicSettings } from "../instruments/logic.ts";
+import type { ScopeSettings } from "../instruments/scope.ts";
 import { buildFirmware, type Toolchain } from "../toolchain/build.ts";
 import { readMessages } from "../toolchain/messages.ts";
 import { describeCompiler, loadCompiler } from "./compiler.ts";
@@ -22,8 +24,26 @@ let serial = "";
 let sent = "";
 const decoder = new TextDecoder();
 sim.onSerial = (byte) => void (serial += decoder.decode(Uint8Array.of(byte), { stream: true }));
+sim.onDamage = (damage) => post({ type: "damage", damage });
 
-function report() {
+/** Real time between two pictures of an instrument, in ms. */
+const LOOK = 80;
+let looked = 0;
+let scope: ScopeSettings | null = null;
+let logic: LogicSettings | null = null;
+const shown = new Map<string, number>();
+
+function report(isLast: boolean) {
+  const now = performance.now();
+  if (isLast || now - looked > LOOK) {
+    looked = now;
+    if (scope) post({ type: "scope", frame: sim.lookScope(scope) });
+    if (logic) post({ type: "logic", frame: sim.lookLogic(logic) });
+  }
+  for (const { id, version, picture } of sim.screens()) {
+    if (shown.get(id) !== version) post({ type: "screen", id, pixels: picture() });
+    shown.set(id, version);
+  }
   const readings = sim.readings();
   // Rounded to 10 microamps, so that a light that is steady to the eye is not drawn again.
   for (const id in readings.leds) readings.leds[id] = Math.round(readings.leds[id] * 1e5) / 1e5;
@@ -46,7 +66,7 @@ function tick() {
     post({ type: "failed", text: `The emulated Pico stopped: ${error instanceof Error ? error.message : String(error)}` });
     phase("stopped");
   }
-  report();
+  report(sim.settled);
   const now = performance.now();
   if (sim.running && now - measured.at > 500) {
     post({ type: "speed", speed: (sim.nanos - measured.nanos) / 1e6 / (now - measured.at) });
@@ -112,6 +132,18 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       break;
     case "press":
       sim.press(data.id, data.down);
+      break;
+    case "replace":
+      sim.replace(data.id);
+      break;
+    case "scope":
+      scope = data.settings;
+      break;
+    case "logic":
+      logic = data.settings;
+      break;
+    case "arm":
+      sim.armScope();
       break;
     case "run":
       void run(data.code, data.language);

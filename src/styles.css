@@ -1023,13 +1023,35 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
 .bench-tag { position: absolute; left: 0; top: 0; padding: 0.1rem 0.5rem; border-radius: 6px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; pointer-events: none; color: var(--text); background: var(--topbar-bg); border: 1px solid var(--line-strong); }
 .bench-tag[hidden] { display: none; }
 .bench-notes { display: grid; gap: 0.4rem; }
+.bench-notes:empty { display: none; }
 .bench-problem { font-size: 0.9rem; padding: 0.45rem 0.75rem; border-radius: var(--radius-sm); color: var(--fail-fg); background: var(--fail-bg); border: 1px solid var(--fail-line); }
-.connections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; padding: 0.9rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.bench-damage { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.bench-damage p { flex: 1 1 20rem; }
+.bench-panel { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); min-width: 0; }
+.bench-tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--line); }
+.bench-tabs [aria-selected="true"] { color: var(--text); background: var(--tint); box-shadow: inset 0 -2px 0 var(--accent); }
+.bench-tool { padding: 0.9rem; min-width: 0; }
+.connections, .instrument { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.bench-tool fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.bench-tool legend { font-size: 0.85rem; font-weight: 600; padding: 0; margin-bottom: 0.3rem; }
+.slider .row { flex-wrap: nowrap; gap: 0.5rem; }
+.slider input[type="range"] { width: 7.5rem; min-height: 1.5rem; accent-color: var(--accent); }
+.slider output { min-width: 4.5rem; font-size: 0.82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lead-field { display: grid; gap: 0.2rem; }
+.lead-field label { font-size: 0.8rem; font-weight: 600; color: var(--text2); }
+.meter-display { font-family: var(--mono); font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; padding: 0.5rem 0.8rem; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--console-bg); }
+.screen { display: block; width: 100%; height: auto; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); }
+.scope .screen { max-width: 40rem; }
+.measures { display: grid; gap: 0.15rem; margin: 0; font-size: 0.875rem; }
+.measures div { display: flex; gap: 0.6rem; }
+.measures dt { flex: 0 0 5.5rem; color: var(--muted); }
+.measures dd { margin: 0; font-variant-numeric: tabular-nums; }
+.decoded { margin: 0; padding: 0.5rem 0.75rem 0.5rem 2.5rem; max-height: 11rem; overflow: auto; font-family: var(--mono); font-size: 0.82rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--console-bg); }
 .connect-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; }
-.connect-form label, .bench-language { display: grid; gap: 0.2rem; font-size: 0.8rem; font-weight: 600; color: var(--text2); }
+.connect-form label:not(.lead-field label), .bench-language { display: grid; gap: 0.2rem; font-size: 0.8rem; font-weight: 600; color: var(--text2); }
 .bench-language { display: flex; align-items: center; gap: 0.5rem; }
-.bench-page select, .connect-form input { font: inherit; font-weight: 500; font-size: 0.9rem; color: var(--text); background: var(--panel2); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.4rem 0.55rem; min-height: 2.2rem; }
-.connect-form input { width: 6.5rem; font-family: var(--mono); }
+.bench-page select, .connect-form input:not([type="range"]) { font: inherit; font-weight: 500; font-size: 0.9rem; color: var(--text); background: var(--panel2); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.4rem 0.55rem; min-height: 2.2rem; }
+.connect-form input:not([type="range"]) { width: 6.5rem; font-family: var(--mono); }
 .connect-form input::placeholder, .bench-serial input::placeholder { color: var(--muted); opacity: 1; }
 .parts-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 .parts-table th, .parts-table td { text-align: left; padding: 0.3rem 0.5rem; border-top: 1px solid var(--line); font-weight: 500; }
@@ -1039,7 +1061,7 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
 .parts-table .part-actions .btn { margin: 0.1rem 0 0.1rem 0.25rem; }
 @media (max-width: 640px) { .parts-table th, .parts-table td { padding-inline: 0.25rem; } }
 .parts-table .part-selected { background: var(--tint); }
-.parts-table [data-led], .readings [data-led] { font-variant-numeric: tabular-nums; }
+.parts-table [data-now], .readings [data-led] { font-variant-numeric: tabular-nums; }
 .readings { justify-content: space-between; }
 .bench-download { display: grid; gap: 0.25rem; }
 .bench-download progress { width: 100%; accent-color: var(--accent); }
@@ -1063,7 +1085,8 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
   .bench-left { min-height: 0; }
   .bench-scene { flex: 1 1 60%; height: auto; min-height: 14rem; }
   .bench-notes { flex: none; max-height: 7rem; overflow-y: auto; }
-  .connections { flex: 0 1 auto; max-height: 40%; overflow-y: auto; }
+  .bench-panel { flex: 0 1 auto; max-height: 48%; min-height: 0; }
+  .bench-tool { overflow-y: auto; }
   .bench-right { min-height: 0; }
   .bench-editor { flex: 1; min-height: 8rem; max-height: none; }
   .bench-editor .cm-editor { max-height: none; }

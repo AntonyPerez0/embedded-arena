@@ -12,8 +12,9 @@ export type Solid =
 /** Where a plug is: the point where its pin leaves the housing, and the direction from there to the wire. */
 export type Pose = { at: Vec; up: Vec };
 
-/** The housing of a plug: how long it is, and half its thickness. */
-export const PLUG = { length: 14, radius: 1.27 };
+/** What is at an end of a wire, such as a plug's housing: how long it is, and half its thickness. */
+export type Tip = { length: number; radius: number };
+export const PLUG: Tip = { length: 14, radius: 1.27 };
 export const WIRE_RADIUS = 0.7;
 
 const GRAVITY = 9810;
@@ -21,6 +22,8 @@ const GRAVITY = 9810;
 export const STEP = 1 / 240;
 /** Roughly the distance between two points of the chain. */
 const LINK = 4;
+/** Long leads of instruments make do with fewer, longer links. */
+const MOST_PIECES = 60;
 /** Grams for each millimetre of insulated 26 AWG wire, and for a plug. */
 const DENSITY = 0.0027;
 const PLUG_MASS = 0.3;
@@ -41,6 +44,8 @@ const MAX_MOVE = 1.6;
 /** A wire that has been slower than this (mm/s) for this long (steps) is at rest. */
 const STILL_SPEED = 2.5;
 const STILL_STEPS = 60;
+/** A wire that is pushed this far into another one, in mm, makes it move too. */
+const SHOVE = 0.25;
 /** The unknowns are ordered x, y, z of a point, then the pull in the link before it. A point is tied to the next two. */
 const BLOCK = 4;
 const BAND = 2 * BLOCK;
@@ -79,6 +84,22 @@ function depthIn(solid: Solid, p: Vec, radius: number): { depth: number; normal:
     out[axis] = Math.sign(local[axis]) || 1;
   }
   return { depth, normal: [cos * out[0] + sin * out[2], out[1], -sin * out[0] + cos * out[2]] };
+}
+
+/** Where two straight pieces are closest to each other, as parts of the way along each. */
+export function closest(a: Vec, b: Vec, c: Vec, d: Vec): [s: number, t: number] {
+  const clamp = (v: number) => Math.max(0, Math.min(1, v));
+  const dot = (x0: number, x1: number, x2: number, y0: number, y1: number, y2: number) => x0 * y0 + x1 * y1 + x2 * y2;
+  const [u0, u1, u2] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const [v0, v1, v2] = [d[0] - c[0], d[1] - c[1], d[2] - c[2]];
+  const [w0, w1, w2] = [a[0] - c[0], a[1] - c[1], a[2] - c[2]];
+  const [uu, uv, vv] = [dot(u0, u1, u2, u0, u1, u2), dot(u0, u1, u2, v0, v1, v2), dot(v0, v1, v2, v0, v1, v2)];
+  const [uw, vw] = [dot(u0, u1, u2, w0, w1, w2), dot(v0, v1, v2, w0, w1, w2)];
+  const square = uu * vv - uv * uv;
+  // Side by side, any place is as close as another.
+  const s = square > 1e-9 * uu * vv ? clamp((uv * vw - vv * uw) / square) : 0.5;
+  const t = clamp((uv * s + vw) / vv);
+  return [clamp((uv * t - uw) / uu), t];
 }
 
 /** Solve a symmetric banded system in place. `rows` holds each row from BAND places before the diagonal up to the diagonal. */
@@ -122,18 +143,25 @@ export class Wire {
   private readonly set: Vec;
   private readonly holds: [Hold | null, Hold | null] = [null, null];
   private still = 0;
+  readonly tips: readonly [Tip, Tip];
+  /** Other wires that this one pushed aside in its last step, while it was moving. */
+  readonly shoved = new Set<Wire>();
+  /** Pieces of other wires that each link could touch in this step. */
+  private close: { link: number; other: Wire; piece: number }[] = [];
 
   /** A wire of `length` between its plugs, in a curve from one pose to the other. `seed` makes each one bend a little differently. */
-  constructor(length: number, ends: [Pose, Pose], seed: number) {
-    const pieces = Math.round(length / LINK);
+  constructor(length: number, ends: [Pose, Pose], seed: number, tips: [Tip, Tip] = [PLUG, PLUG]) {
+    this.tips = tips;
+    const pieces = Math.min(MOST_PIECES, Math.round(length / LINK));
     this.count = pieces + 3;
     this.links = new Float64Array(this.count - 1).fill(length / pieces);
-    this.links[0] = this.links[this.count - 2] = PLUG.length;
+    this.links[0] = tips[0].length;
+    this.links[this.count - 2] = tips[1].length;
     this.mass = new Float64Array(this.count).fill((DENSITY * length) / pieces);
     for (const i of [0, 1, this.count - 2, this.count - 1]) this.mass[i] = PLUG_MASS / 2;
     const angle = seed * 2.4;
     this.set = [SET * Math.cos(angle), 0, SET * Math.sin(angle)];
-    this.points = Float64Array.from(startCurve(length, pieces, ends).flat());
+    this.points = Float64Array.from(startCurve(length, pieces, ends, tips).flat());
     this.before = this.points.slice();
     this.speed = new Float64Array(this.points.length);
     this.pull = new Float64Array(this.count);
@@ -162,11 +190,16 @@ export class Wire {
   pose(end: 0 | 1): Pose {
     const [tip, top] = end === 0 ? [0, 1] : [this.count - 1, this.count - 2];
     const at = this.point(tip);
-    return { at, up: this.point(top).map((v, i) => (v - at[i]) / PLUG.length) as Vec };
+    return { at, up: this.point(top).map((v, i) => (v - at[i]) / this.tips[end].length) as Vec };
   }
 
-  /** Advance by one STEP. Points cannot enter `solids`. */
-  step(solids: Solid[]): void {
+  /** Half the thickness of a link. */
+  radius(link: number): number {
+    return link === 0 ? this.tips[0].radius : link === this.count - 2 ? this.tips[1].radius : WIRE_RADIUS;
+  }
+
+  /** Advance by one STEP. Points cannot enter `solids`, nor pass through `others`. */
+  step(solids: Solid[], others: Iterable<Wire> = []): void {
     if (this.resting) return;
     const { points, before, speed, mass, count } = this;
     before.set(points);
@@ -182,10 +215,12 @@ export class Wire {
         // A hand moves no faster than anything else here, so what it holds is not pulled through things.
         const reach = (from: number, to: number) => from + Math.max(-MAX_MOVE, Math.min(MAX_MOVE, to - from));
         goal[3 * tip + c] = reach(points[3 * tip + c], at[c]);
-        goal[3 * top + c] = reach(points[3 * top + c], at[c] + up[c] * PLUG.length);
+        goal[3 * top + c] = reach(points[3 * top + c], at[c] + up[c] * this.tips[end].length);
       }
     });
     const near = this.nearby(solids);
+    this.close = this.closeTo(others);
+    this.shoved.clear();
     for (let round = 0; round < 3; round++) this.approach(goal, weights, near);
 
     const slowed = Math.exp(-DRAG * STEP);
@@ -197,6 +232,8 @@ export class Wire {
       fastest = Math.max(fastest, moved / STEP);
     }
     this.still = fastest < STILL_SPEED ? this.still + 1 : 0;
+    // One that hardly moves pushes nothing. Two that lean on each other would keep each other awake.
+    if (this.still > 0) this.shoved.clear();
     if (this.resting) speed.fill(0);
   }
 
@@ -213,6 +250,46 @@ export class Wire {
       const reach = Math.hypot(...solid.half);
       return low.every((v, i) => solid.center[i] + reach > v && solid.center[i] - reach < high[i]);
     });
+  }
+
+  private closeTo(others: Iterable<Wire>): { link: number; other: Wire; piece: number }[] {
+    const { points, count } = this;
+    const found: { link: number; other: Wire; piece: number }[] = [];
+    for (const other of others) {
+      if (other === this) continue;
+      for (let piece = 0; piece < other.count - 1; piece++) {
+        const q = 3 * piece;
+        const thick = other.radius(piece) + 2 * MAX_MOVE + other.links[piece] / 2;
+        const [x, y, z] = [0, 1, 2].map((c) => (other.points[q + c] + other.points[q + 3 + c]) / 2);
+        for (let link = 0; link < count - 1; link++) {
+          const p = 3 * link;
+          const reach = thick + this.links[link] / 2 + this.radius(link);
+          const dx = (points[p] + points[p + 3]) / 2 - x;
+          if (dx > reach || dx < -reach) continue;
+          const dy = (points[p + 1] + points[p + 4]) / 2 - y;
+          const dz = (points[p + 2] + points[p + 5]) / 2 - z;
+          if (dx * dx + dy * dy + dz * dz < reach * reach) found.push({ link, other, piece });
+        }
+      }
+    }
+    return found;
+  }
+
+  /** How deep a link is in a piece of another wire, and the way out: back to the side that it was on before this step. */
+  private overlap(link: number, other: Wire, piece: number): { depth: number; normal: Vec; along: number } | null {
+    const [a, b, c, d] = [this.point(link), this.point(link + 1), other.point(piece), other.point(piece + 1)];
+    const [s, t] = closest(a, b, c, d);
+    const thick = this.radius(link) + other.radius(piece);
+    const from = (points: Float64Array, k: number) => points[3 * link + k] * (1 - s) + points[3 * link + 3 + k] * s - c[k] - t * (d[k] - c[k]);
+    const away: Vec = [from(this.points, 0), from(this.points, 1), from(this.points, 2)];
+    const old: Vec = [from(this.before, 0), from(this.before, 1), from(this.before, 2)];
+    const crossed = away[0] * old[0] + away[1] * old[1] + away[2] * old[2] < 0;
+    const distance = Math.hypot(...away);
+    if (!crossed && (distance >= thick || distance === 0)) return null;
+    const out = crossed ? old : away;
+    const size = Math.hypot(...out);
+    const normal = out.map((v) => v / size) as Vec;
+    return { depth: crossed ? thick - (away[0] * normal[0] + away[1] * normal[1] + away[2] * normal[2]) : thick - distance, normal, along: s };
   }
 
   /** One round of Newton's method towards the end of the step: inertia, bending and contacts in balance, with every link at its length. */
@@ -246,41 +323,50 @@ export class Wire {
       }
     }
     // Contacts: springs that push out, and friction against the way that the wire has slid in this step.
-    for (let i = 0; i < count - 1; i++) {
-      const isPlug = i === 0 || i === count - 2;
-      const radius = isPlug ? PLUG.radius : WIRE_RADIUS;
-      if (this.holds[0]?.firm && i === 0) continue;
-      if (this.holds[1]?.firm && i === count - 2) continue;
-      const samples = isPlug ? 8 : 3;
-      for (let s = 0; s < samples || (i === count - 2 && s === samples); s++) {
-        const t = s / samples;
-        const parts = [1 - t, t];
-        const at = (from: Float64Array, c: number) => parts[0] * from[3 * i + c] + parts[1] * from[3 * i + 3 + c];
-        const p: Vec = [at(points, 0), at(points, 1), at(points, 2)];
-        for (const solid of solids) {
-          const hit = depthIn(solid, p, radius);
-          if (!hit) continue;
-          const { depth, normal } = hit;
-          const slid = p.map((v, c) => v - at(before, c));
-          const along = slid.reduce((sum, v, c) => sum + v * normal[c], 0);
-          const sideways = slid.map((v, c) => v - along * normal[c]);
-          const push = CONTACT_STIFFNESS * depth;
-          const grip = (FRICTION * push) / Math.max(SLIP, Math.hypot(...sideways));
-          for (let k = 0; k < 2; k++) {
-            if (parts[k] === 0) continue;
-            for (let c = 0; c < 3; c++) {
-              const row = BLOCK * (i + k) + c;
-              b[row] += parts[k] * (push * normal[c] - grip * sideways[c]);
-              for (let m = 0; m <= k; m++) {
-                for (let d = 0; d < (m === k ? c + 1 : 3); d++) {
-                  const both = normal[c] * normal[d];
-                  add(row, BLOCK * (i + m) + d, parts[k] * parts[m] * (CONTACT_STIFFNESS * both + grip * ((c === d ? 1 : 0) - both)));
-                }
-              }
+    const isFirm = (link: number) => (link === 0 && this.holds[0]?.firm) || (link === count - 2 && this.holds[1]?.firm);
+    /** Push the place that is part `t` along link `i` out by `depth`. */
+    const press = (i: number, t: number, depth: number, normal: Vec) => {
+      const parts = [1 - t, t];
+      const at = (from: Float64Array, c: number) => parts[0] * from[3 * i + c] + parts[1] * from[3 * i + 3 + c];
+      const slid = [0, 1, 2].map((c) => at(points, c) - at(before, c));
+      const along = slid.reduce((sum, v, c) => sum + v * normal[c], 0);
+      const sideways = slid.map((v, c) => v - along * normal[c]);
+      const push = CONTACT_STIFFNESS * depth;
+      const grip = (FRICTION * push) / Math.max(SLIP, Math.hypot(...sideways));
+      for (let k = 0; k < 2; k++) {
+        if (parts[k] === 0) continue;
+        for (let c = 0; c < 3; c++) {
+          const row = BLOCK * (i + k) + c;
+          b[row] += parts[k] * (push * normal[c] - grip * sideways[c]);
+          for (let m = 0; m <= k; m++) {
+            for (let d = 0; d < (m === k ? c + 1 : 3); d++) {
+              const both = normal[c] * normal[d];
+              add(row, BLOCK * (i + m) + d, parts[k] * parts[m] * (CONTACT_STIFFNESS * both + grip * ((c === d ? 1 : 0) - both)));
             }
           }
         }
       }
+    };
+    for (let i = 0; i < count - 1; i++) {
+      if (isFirm(i)) continue;
+      const isPlug = i === 0 || i === count - 2;
+      const samples = isPlug ? 8 : 3;
+      for (let s = 0; s < samples || (i === count - 2 && s === samples); s++) {
+        const t = s / samples;
+        const at = (c: number) => (1 - t) * points[3 * i + c] + t * points[3 * i + 3 + c];
+        const p: Vec = [at(0), at(1), at(2)];
+        for (const solid of solids) {
+          const hit = depthIn(solid, p, this.radius(i));
+          if (hit) press(i, t, hit.depth, hit.normal);
+        }
+      }
+    }
+    for (const { link, other, piece } of this.close) {
+      if (isFirm(link)) continue;
+      const hit = this.overlap(link, other, piece);
+      if (!hit) continue;
+      press(link, hit.along, hit.depth, hit.normal);
+      if (hit.depth > SHOVE) this.shoved.add(other);
     }
     // Lengths. The unknown is the pull in the link, which sits with the point after it.
     add(BLOCK - 1, BLOCK - 1, 1);
@@ -315,10 +401,10 @@ export class Wire {
 }
 
 /** Points for a wire that starts out: up from each plug, and an arc between them that is close to the right length. */
-function startCurve(length: number, pieces: number, [a, b]: [Pose, Pose]): Vec[] {
+function startCurve(length: number, pieces: number, [a, b]: [Pose, Pose], tips: [Tip, Tip]): Vec[] {
   const along = (from: Vec, by: Vec, distance: number) => from.map((v, i) => v + by[i] * distance) as Vec;
-  const from = along(a.at, a.up, PLUG.length);
-  const to = along(b.at, b.up, PLUG.length);
+  const from = along(a.at, a.up, tips[0].length);
+  const to = along(b.at, b.up, tips[1].length);
   // A wire that lies down has to bow sideways, or its spare length would fold back on itself.
   const bow = (up: Vec) => 0.6 * (1 - Math.abs(up[1]));
   const side: Vec = [from[2] - to[2], 0, to[0] - from[0]];

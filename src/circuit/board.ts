@@ -2,7 +2,9 @@
 // saved files and (later) the grader all read and change this data. Lengths are in millimetres: x runs along the
 // breadboard's rows, z towards the learner. The breadboard's centre is at x = 0, z = 0.
 
-export const PITCH = 2.54;
+import { CATALOG, PICO_PINS, PITCH, nameOf, readSpec, type Spec } from "./catalog.ts";
+
+export * from "./catalog.ts";
 export const BREADBOARD = { width: 165.1, depth: 54.6, height: 8.5, rows: 63 };
 export const COLUMNS = "abcdefghij";
 
@@ -31,54 +33,57 @@ export const HOLES: ReadonlyMap<Hole, HoleInfo> = new Map([
     Array.from({ length: 50 }, (_, i): [Hole, HoleInfo] => [`${name}${i + 1}`, { x: rowX(3 + i + Math.floor(i / 5)), z, strip: name }])),
 ]);
 
-/** The Pico's pins 1 to 40, by the names in its datasheet. */
-export const PICO_PINS = [
-  "GP0", "GP1", "GND", "GP2", "GP3", "GP4", "GP5", "GND", "GP6", "GP7", "GP8", "GP9", "GND", "GP10", "GP11", "GP12", "GP13", "GND", "GP14", "GP15",
-  "GP16", "GP17", "GND", "GP18", "GP19", "GP20", "GP21", "GND", "GP22", "RUN", "GP26", "GP27", "GND", "GP28", "ADC_VREF", "3V3", "3V3_EN", "GND", "VSYS", "VBUS",
-];
-
-export const LED_COLORS = ["red", "green", "yellow", "blue"] as const;
-export type LedColor = (typeof LED_COLORS)[number];
 export const WIRE_COLORS = ["black", "brown", "red", "orange", "yellow", "green", "blue", "purple", "grey", "white"] as const;
 export type WireColor = (typeof WIRE_COLORS)[number];
 
-/** The E12 series from 10 ohm to 1 megohm. */
-export const E12 = [10, 100, 1e3, 1e4, 1e5].flatMap((decade) => [10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82].map((n) => (n * decade) / 10)).concat(1e6);
-
 /** Where something lies when it is not in the breadboard. `turn` counts quarter turns. */
 export type Spot = { x: number; z: number; turn: number };
-/** What a part is. */
-export type Spec = { kind: "pico" } | { kind: "resistor"; ohms: number } | { kind: "led"; color: LedColor } | { kind: "button" };
 /**
- * `at` is a hole for each leg, or the spot on the mat where the part lies. The legs, in order: a resistor's two ends;
- * an LED's anode (the long leg), then its cathode; a button's two joined legs, then the two that it connects them to; the Pico's pins 1 to 40.
+ * `at` is a hole for each leg, or the spot on the mat where the part lies. The legs are in the order of the catalog.
+ * `broken` says what destroyed the part. `dead` lists the Pico's pins that no longer work.
  */
-export type Part = Spec & { id: string; at: Hole[] | Spot };
+export type Part = Spec & { id: string; at: Hole[] | Spot; broken?: string; dead?: number[] };
 export type WireEnd = { hole: Hole } | { x: number; z: number };
 /** `length` is that of the flexible wire between its two plugs. */
 export type Wire = { id: string; color: WireColor; length: number; ends: [WireEnd, WireEnd] };
-export type Board = { parts: Part[]; wires: Wire[] };
+
+/** A piece of metal that a probe can touch: a hole, or a leg of a part, such as "r1.0". */
+export type Point = string;
+/** What the instruments connect to the circuit with. */
+export const LEADS = [
+  "meter.red", "meter.black", "scope.1", "scope.2", "scope.ground", "supply.plus", "supply.minus",
+  "logic.0", "logic.1", "logic.2", "logic.3", "logic.4", "logic.5", "logic.6", "logic.7", "logic.ground",
+] as const;
+export type Lead = (typeof LEADS)[number];
+export const METER_MODES = ["off", "volts", "ac volts", "amps", "ohms", "continuity", "diode"] as const;
+export type MeterMode = (typeof METER_MODES)[number];
+/** The bench supply's knobs, and whether its output is on. */
+export type Supply = { volts: number; amps: number; on: boolean };
+export const SUPPLY_MAX = { volts: 30, amps: 3 };
+/** The light and the temperature of the room. */
+export type Room = { lux: number; celsius: number };
+export const ROOM_RANGE = { lux: [0, 2000], celsius: [0, 50] } as const;
+
+export type Board = { parts: Part[]; wires: Wire[]; leads: Partial<Record<Lead, Point>>; meter: MeterMode; supply: Supply; room: Room };
 
 /** A change that the real parts would not allow. The message is for the learner. */
 export class BoardError extends Error {}
 
 /** Where the legs are without a breadboard, in millimetres from the first leg. */
-export function footprint(spec: Spec): { x: number; z: number }[] {
-  const at = (...holes: [x: number, z: number][]) => holes.map(([x, z]) => ({ x: x * PITCH, z: z * PITCH }));
-  if (spec.kind === "resistor") return at([0, 0], [4, 0]);
-  if (spec.kind === "led") return at([0, 0], [1, 0]);
-  if (spec.kind === "button") return at([0, 0], [0, -3], [2, 0], [2, -3]);
-  return at(...PICO_PINS.map((_, i): [number, number] => (i < 20 ? [i, 0] : [39 - i, -7])));
-}
-
-/** The longest distance that a part's legs can be spread, for the parts that have legs to bend. */
-const REACH = { resistor: 40, led: 10.2 };
+export const footprint = ({ kind }: Pick<Spec, "kind">): { x: number; z: number }[] => CATALOG[kind].legs.map(({ x, z }) => ({ x: x * PITCH, z: z * PITCH }));
 
 /** The lengths of jumper wire on this bench, in mm. The longest reaches between any two holes. */
 export const LENGTHS = [50, 75, 100, 150, 200];
 
 export function emptyBoard(): Board {
-  return { parts: [{ id: "pico", kind: "pico", at: holesAt({ kind: "pico" }, "c1")! }], wires: [] };
+  return {
+    parts: [{ id: "pico", kind: "pico", at: holesAt({ kind: "pico" }, "c1")! }],
+    wires: [],
+    leads: {},
+    meter: "off",
+    supply: { volts: 5, amps: 0.5, on: false },
+    room: { lux: 300, celsius: 21 },
+  };
 }
 
 const byPlace = new Map([...HOLES].map(([name, { x, z }]) => [place(x, z), name]));
@@ -102,7 +107,7 @@ export function turned({ x, z }: { x: number; z: number }, turn: number) {
 }
 
 /** The holes that a part's legs meet when its first leg is in `first`, or null when they do not all meet one. */
-export function holesAt(spec: Spec, first: Hole, turn = 0): Hole[] | null {
+export function holesAt(spec: Pick<Spec, "kind">, first: Hole, turn = 0): Hole[] | null {
   const origin = HOLES.get(first);
   if (!origin) return null;
   const holes = footprint(spec).map((leg) => {
@@ -115,16 +120,27 @@ export function holesAt(spec: Spec, first: Hole, turn = 0): Hole[] | null {
 export const isPlaced = (part: Part): part is Part & { at: Hole[] } => Array.isArray(part.at);
 export const endHole = (end: WireEnd): Hole | null => ("hole" in end ? end.hole : null);
 
-/** What is in each used hole, by id. Holes under the Pico are used too, because nothing can get into them. */
+/** The quarter turns that take a rigid part's legs to these holes, or undefined when they do not fit. */
+export const turnsOf = (part: Pick<Spec, "kind">, holes: Hole[]) => CATALOG[part.kind].turns?.find((turn) => holesAt(part, holes[0], turn)?.join() === holes.join());
+
+/** The holes that a part fills with its legs or hides below its body. */
+function holesUnder(part: Part & { at: Hole[] }): Hole[] {
+  const { covers } = CATALOG[part.kind];
+  if (!covers) return part.at;
+  const { x, z } = HOLES.get(part.at[0])!;
+  // Turn the hole back to the way the part was drawn.
+  const back = 4 - (turnsOf(part, part.at) ?? 0);
+  const hidden = [...HOLES].filter(([name, hole]) => {
+    const at = turned({ x: hole.x - x, z: hole.z - z }, back);
+    return !part.at.includes(name) && at.x > covers.left && at.x < covers.right && at.z > covers.back && at.z < covers.front;
+  });
+  return [...part.at, ...hidden.map(([name]) => name)];
+}
+
+/** What is in each used hole, by id. Holes under a part's body are used too, because nothing can get into them. */
 export function taken(board: Board): Map<Hole, string> {
   const used = new Map<Hole, string>();
-  for (const part of board.parts.filter(isPlaced)) {
-    if (part.kind === "pico") {
-      const { x } = HOLES.get(part.at[0])!;
-      for (const [name, hole] of HOLES) if (Math.abs(hole.z) < 4 * PITCH && hole.x > x - 1 && hole.x < x + 20 * PITCH - 1) used.set(name, part.id);
-    }
-    for (const hole of part.at) used.set(hole, part.id);
-  }
+  for (const part of board.parts.filter(isPlaced)) for (const hole of holesUnder(part)) used.set(hole, part.id);
   for (const wire of board.wires) for (const end of wire.ends) if ("hole" in end) used.set(end.hole, wire.id);
   return used;
 }
@@ -143,11 +159,16 @@ function checkFree(board: Board, holes: Hole[]) {
 function checkPart(board: Board, part: Part) {
   if (!isPlaced(part)) return;
   checkFree(board, part.at);
-  if (part.kind === "resistor" || part.kind === "led") {
-    if (distance(part.at[0], part.at[1]) > REACH[part.kind]) throw new BoardError(`The legs do not reach from ${part.at[0]} to ${part.at[1]}.`);
-  } else if (!fitsRigid(part, part.at)) throw new BoardError(part.kind === "button" ? "The button's legs do not fit there. Put it across the trench, with its first leg in column e." : "The Pico does not fit there.");
+  const { reach } = CATALOG[part.kind];
+  if (reach !== undefined) {
+    if (distance(part.at[0], part.at[1]) > reach) throw new BoardError(`The legs do not reach from ${part.at[0]} to ${part.at[1]}.`);
+  } else if (turnsOf(part, part.at) === undefined) {
+    throw new BoardError(part.kind === "button" ? "The button's legs do not fit there. Put it across the trench, with its first leg in column e." : `The ${nameOf(part)} does not fit there.`);
+  }
+  const used = taken(board);
+  const blocked = holesUnder(part).find((hole) => used.has(hole));
+  if (blocked) throw new BoardError(`The ${nameOf(part)} has no room there: ${used.get(blocked)} is in hole ${blocked}, below it.`);
 }
-const fitsRigid = (spec: Spec, holes: Hole[]) => [0, 2].some((turn) => holesAt(spec, holes[0], turn)?.join() === holes.join());
 
 function checkWire(board: Board, wire: Wire) {
   const holes = wire.ends.map(endHole).filter((hole) => hole !== null);
@@ -155,7 +176,6 @@ function checkWire(board: Board, wire: Wire) {
   if (holes.length === 2 && distance(holes[0], holes[1]) > wire.length - 5) throw new BoardError(`The wire is too short to reach from ${holes[0]} to ${holes[1]}.`);
 }
 
-const PREFIX = { pico: "pico", resistor: "r", led: "led", button: "button" };
 function nextId(items: { id: string }[], prefix: string) {
   for (let n = 1; ; n++) if (!items.some((item) => item.id === prefix + n)) return prefix + n;
 }
@@ -174,7 +194,7 @@ function freeSpot(board: Board): Spot {
 
 /** Add a part with its legs in `holes`, or lying on the mat. */
 export function addPart(board: Board, spec: Spec, holes?: Hole[]): Board {
-  const part: Part = { ...spec, id: nextId(board.parts, PREFIX[spec.kind]), at: holes ?? freeSpot(board) };
+  const part: Part = { ...spec, id: nextId(board.parts, CATALOG[spec.kind].prefix), at: holes ?? freeSpot(board) };
   checkPart(board, part);
   return { ...board, parts: [...board.parts, part] };
 }
@@ -195,7 +215,8 @@ export function addWire(board: Board, color: WireColor, holes?: [Hole, Hole]): B
 }
 
 export function remove(board: Board, id: string): Board {
-  return { parts: board.parts.filter((part) => part.id !== id || part.kind === "pico"), wires: board.wires.filter((wire) => wire.id !== id) };
+  const leads = Object.fromEntries(Object.entries(board.leads).filter(([, point]) => id === "pico" || !point.startsWith(`${id}.`)));
+  return { ...board, parts: board.parts.filter((part) => part.id !== id || part.kind === "pico"), wires: board.wires.filter((wire) => wire.id !== id), leads };
 }
 
 /** Put a part in other holes, or on the mat. */
@@ -248,6 +269,80 @@ export function findHole(board: Board, text: string): Hole {
   throw new BoardError(isPin ? `The row of ${wanted.toUpperCase()} is full.` : `There is no hole "${text.trim()}". Holes are named like a1, j63, top+5 or bottom-12. A Pico pin's name works too, such as GP15.`);
 }
 
+/** The metal that a learner means: a hole, a Pico pin's own hole, or a part's leg by its name or number, such as "led1 long leg" or "r1.2". */
+export function findPoint(board: Board, text: string): Point {
+  const wanted = text.trim().toLowerCase();
+  const hole = wanted.replace(/\s/g, "");
+  if (HOLES.has(hole)) return hole;
+  const pico = board.parts.find((part) => part.kind === "pico")!;
+  const pin = PICO_PINS.indexOf(wanted.toUpperCase());
+  if (pin >= 0) return `${pico.id}.${pin}`;
+  const [, id, leg] = /^([a-z]+\d+)[ .]+(.+)$/.exec(wanted) ?? [];
+  const part = board.parts.find((p) => p.id === id);
+  if (part) {
+    const { legs } = CATALOG[part.kind];
+    const index = /^\d+$/.test(leg) ? Number(leg) - 1 : legs.findIndex(({ name }) => name.toLowerCase().startsWith(leg));
+    if (index >= 0 && index < legs.length) return `${part.id}.${index}`;
+    throw new BoardError(`The ${nameOf(part)} has no leg "${leg}". Its legs are: ${legs.map(({ name }) => name).join(", ")}.`);
+  }
+  throw new BoardError(`There is no metal called "${text.trim()}". Use a hole such as a25, a Pico pin such as GP15, or a part's leg such as led1 long leg.`);
+}
+
+/** A point in words. */
+export function describePoint(board: Board, point: Point): string {
+  const [id, leg] = point.split(".");
+  const part = board.parts.find((p) => p.id === id);
+  if (!part || leg === undefined) return point;
+  const { name } = CATALOG[part.kind].legs[Number(leg)];
+  return part.kind === "pico" ? name : `${id} ${name}`;
+}
+
+const isPoint = (board: Board, point: unknown): point is Point => {
+  if (typeof point !== "string") return false;
+  const [id, leg] = point.split(".");
+  const part = board.parts.find((p) => p.id === id);
+  return HOLES.has(point) || (part !== undefined && String(Number(leg)) === leg && CATALOG[part.kind].legs[Number(leg)] !== undefined);
+};
+
+/** Touch a point with an instrument's lead, or take the lead away with null. */
+export function moveLead(board: Board, lead: Lead, point: Point | null): Board {
+  const { [lead]: _, ...leads } = board.leads;
+  if (point !== null && !isPoint(board, point)) throw new BoardError(`There is no metal called "${point}".`);
+  return { ...board, leads: point === null ? leads : { ...leads, [lead]: point } };
+}
+
+/** Change a part's own setting, such as where a knob stands. */
+export function adjust(board: Board, id: string, change: { set: number } | { tilt: [number, number] }): Board {
+  const parts = board.parts.map((part) => {
+    const spec = part.id === id ? readSpec({ ...part, ...change }) : null;
+    return spec ? ({ ...part, ...spec } as Part) : part;
+  });
+  return { ...board, parts };
+}
+
+/** Put a new part of the same kind where a broken one is. For the Pico, that is a new Pico. */
+export function replacePart(board: Board, id: string): Board {
+  const parts = board.parts.map((part) => {
+    if (part.id !== id) return part;
+    const { broken: _, dead: __, ...whole } = part;
+    return whole as Part;
+  });
+  return { ...board, parts };
+}
+
+/** Where the body of a motor or servo lies while its leads are in the breadboard: behind the board, beside the others that are there. */
+export function bodySpot(board: Board, id: string): Spot {
+  const tethered = board.parts.filter(isPlaced).filter((part) => part.kind === "motor" || part.kind === "servo");
+  const spots: Spot[] = [];
+  for (const part of tethered) {
+    let { x } = HOLES.get(part.at[0])!;
+    while (spots.some((spot) => Math.abs(spot.x - x) < 43.5)) x += x > 60 ? -200 : 44;
+    spots.push({ x, z: -58, turn: 0 });
+    if (part.id === id) break;
+  }
+  return spots[spots.length - 1];
+}
+
 /** A board from saved data. Whatever does not make sense is left out, so an old or damaged save still opens. */
 export function readBoard(data: unknown): Board {
   const list = (key: string) => {
@@ -269,14 +364,12 @@ export function readBoard(data: unknown): Board {
   };
   for (const raw of list("parts")) {
     keep(() => {
-      const { kind, id, at, ohms, color } = raw as Record<string, never>;
-      const spec: Spec | false = kind === "button" ? { kind }
-        : kind === "resistor" && E12.includes(ohms) ? { kind, ohms }
-        : kind === "led" && LED_COLORS.includes(color) && { kind, color };
+      const { id, at, broken } = raw as Record<string, never>;
+      const spec = readSpec(raw as Record<string, unknown>);
       if (!spec) throw new BoardError("unknown part");
       const spot = at as Spot;
       if (Array.isArray(at) ? (at as Hole[]).length !== footprint(spec).length : !isNumber(spot.x) || !isNumber(spot.z) || !isNumber(spot.turn)) throw new BoardError("bad place");
-      const part: Part = { ...spec, id: idOf({ id }, board.parts), at };
+      const part: Part = { ...spec, id: idOf({ id }, board.parts), at, ...(typeof broken === "string" && { broken }) };
       checkPart(board, part);
       return { ...board, parts: [...board.parts, part] };
     });
@@ -291,18 +384,22 @@ export function readBoard(data: unknown): Board {
       return { ...board, wires: [...board.wires, wire] };
     });
   }
-  return board;
-}
-
-export function formatOhms(ohms: number): string {
-  if (ohms >= 1e6) return `${ohms / 1e6} MΩ`;
-  return ohms >= 1000 ? `${ohms / 1000} kΩ` : `${ohms} Ω`;
+  const dead = (list("parts") as (Part | null)[]).find((part) => part?.kind === "pico")?.dead;
+  if (Array.isArray(dead) && dead.length > 0) board.parts[0].dead = dead.filter((pin) => Number.isInteger(pin) && pin >= 0 && pin < 30);
+  const saved = (data ?? {}) as Partial<Board>;
+  const between = (value: unknown, low: number, high: number, fallback: number) => (isNumber(value) && value >= low && value <= high ? value : fallback);
+  const { supply, room } = board;
+  return {
+    ...board,
+    leads: Object.fromEntries(LEADS.flatMap((lead) => (isPoint(board, saved.leads?.[lead]) ? [[lead, saved.leads[lead]]] : []))),
+    meter: METER_MODES.find((mode) => mode === saved.meter) ?? board.meter,
+    supply: { volts: between(saved.supply?.volts, 0, SUPPLY_MAX.volts, supply.volts), amps: between(saved.supply?.amps, 0, SUPPLY_MAX.amps, supply.amps), on: saved.supply?.on === true },
+    room: { lux: between(saved.room?.lux, ...ROOM_RANGE.lux, room.lux), celsius: between(saved.room?.celsius, ...ROOM_RANGE.celsius, room.celsius) },
+  };
 }
 
 /** A name for a part or wire that a learner can recognise it by. */
 export function describe(item: Part | Wire): string {
   if (!("kind" in item)) return `${item.color} wire ${item.id}`;
-  if (item.kind === "resistor") return `${formatOhms(item.ohms)} resistor ${item.id}`;
-  if (item.kind === "led") return `${item.color} LED ${item.id}`;
-  return item.kind === "button" ? `button ${item.id}` : "Pico";
+  return item.kind === "pico" ? "Pico" : `${nameOf(item)} ${item.id}`;
 }

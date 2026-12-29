@@ -48,3 +48,26 @@ export function clouds(size: number, middle: number, spread: number, seed: numbe
   texture.wrapS = texture.wrapT = RepeatWrapping;
   return texture;
 }
+
+/** Fine even grain without larger clouds, as on moulded plastic, rubber or ash. It repeats without a seam. */
+export const speckle = (() => {
+  let texture: Texture | undefined;
+  return () => {
+    if (texture) return texture;
+    const random = randomFrom(31);
+    texture = draw(256, 256, (g) => {
+      const image = g.createImageData(256, 256);
+      const raw = Float32Array.from({ length: 65536 }, () => random());
+      for (let i = 0; i < 65536; i++) {
+        const [x, y] = [i % 256, i >> 8];
+        const at = (dx: number, dy: number) => raw[((y + dy + 256) % 256) * 256 + ((x + dx + 256) % 256)];
+        const v = 0.4 * at(0, 0) + 0.15 * (at(1, 0) + at(-1, 0) + at(0, 1) + at(0, -1));
+        image.data.fill(255 * v, 4 * i, 4 * i + 3);
+        image.data[4 * i + 3] = 255;
+      }
+      g.putImageData(image, 0, 0);
+    }, false);
+    texture.wrapS = texture.wrapT = RepeatWrapping;
+    return texture;
+  };
+})();
