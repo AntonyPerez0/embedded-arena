@@ -1,0 +1,320 @@
+number: 7
+phase: 2
+title: Pointers and arrays
+summary: Arrays, pointers, buffers, const and staying inside the bounds.
+steps:
+  - id: arrays
+    title: Arrays
+    lesson: |
+      An **array** is a row of boxes of the same type, one after another in memory.
+
+      ```c
+      int pins[4] = {10, 11, 12, 13};
+      ```
+
+      `pins[0]` is the first, `pins[3]` the last. The number in brackets is the **index**, and it starts at 0. An array and a loop belong together:
+
+      ```c
+      for (int i = 0; i < 4; i++) {
+          gpio_init(pins[i]);
+          gpio_set_dir(pins[i], GPIO_OUT);
+      }
+      ```
+    challenges:
+      - id: chase
+        task: |
+          Light the four LEDs one at a time, **100 ms** each, in the order red, yellow, green, blue, again and again. Keep the pins in an array.
+        bench: &four
+          - wire orange GP10 a27
+          - resistor 330 e27 f27
+          - led red j27 top-21
+          - wire yellow GP11 a29
+          - resistor 330 e29 f29
+          - led yellow j29 top-23
+          - wire green GP12 a31
+          - resistor 330 e31 f31
+          - led green j31 top-25
+          - wire blue GP13 a33
+          - resistor 330 e33 f33
+          - led blue j33 top-26
+          - wire black GND top-1
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              int pins[4] = {10, 11, 12, 13};
+              for (int i = 0; i < 4; i++) {
+                  gpio_init(pins[i]);
+                  gpio_set_dir(pins[i], GPIO_OUT);
+              }
+
+              while (true) {
+                  // One LED at a time.
+              }
+          }
+        solution:
+          bench: *four
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                int pins[4] = {10, 11, 12, 13};
+                for (int i = 0; i < 4; i++) {
+                    gpio_init(pins[i]);
+                    gpio_set_dir(pins[i], GPIO_OUT);
+                }
+
+                while (true) {
+                    for (int i = 0; i < 4; i++) {
+                        gpio_put(pins[i], 1);
+                        sleep_ms(100);
+                        gpio_put(pins[i], 0);
+                    }
+                }
+            }
+        hints:
+          - Loop over the indexes. For each, on, wait, off.
+          - "for (int i = 0; i < 4; i++) { gpio_put(pins[i], 1); sleep_ms(100); gpio_put(pins[i], 0); }"
+        check:
+          - pattern: [red 100, yellow 100, green 100, blue 100]
+            times: 2
+  - id: pointers
+    title: Pointers
+    lesson: |
+      Every variable lives at an **address** in memory. A **pointer** is a variable that holds such an address.
+
+      ```c
+      int score = 5;
+      int *p = &score;   // p holds the address of score
+      *p = 7;            // writes to score
+      ```
+
+      - `&score` means "the address of score".
+      - `int *p` declares a pointer to an int.
+      - `*p` means "the thing p points at".
+
+      A function gets copies of its arguments. Hand it a pointer, and it can change your variable:
+
+      ```c
+      void add_one(int *value) {
+          *value = *value + 1;
+      }
+      add_one(&score);
+      ```
+
+      The name of an array, used on its own, is a pointer to its first element.
+    challenges:
+      - id: lowest-highest
+        task: |
+          Digits arrive one by one, ending with `.`. Print the lowest and the highest, with a space between them. For `4927.` print `2 9`. Write a function that changes both through pointers.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          // Keep *low and *high up to date with value.
+          void update(int value, int *low, int *high) {
+          }
+
+          int main(void) {
+              stdio_init_all();
+
+              while (true) {
+                  int low = 9;
+                  int high = 0;
+                  for (int c = getchar(); c != '.'; c = getchar()) {
+                      update(c - '0', &low, &high);
+                  }
+                  printf("%d %d\n", low, high);
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            // Keep *low and *high up to date with value.
+            void update(int value, int *low, int *high) {
+                if (value < *low) {
+                    *low = value;
+                }
+                if (value > *high) {
+                    *high = value;
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+
+                while (true) {
+                    int low = 9;
+                    int high = 0;
+                    for (int c = getchar(); c != '.'; c = getchar()) {
+                        update(c - '0', &low, &high);
+                    }
+                    printf("%d %d\n", low, high);
+                }
+            }
+        hints:
+          - Compare value with what the pointers point at.
+          - "if (value < *low) *low = value; and the same for high."
+        check:
+          - wait: 20
+          - send: "4927."
+          - prints: 2 9
+          - send: "55."
+          - prints: 5 5
+          - send: "80316."
+          - prints: 0 8
+  - id: buffers
+    title: Buffers and bounds
+    lesson: |
+      A **buffer** is an array that holds data as it arrives. Text in C is an array of `char` that ends with a zero byte, written `'\0'`. `%s` prints it.
+
+      C does not check indexes. Write past the end of an array and you overwrite whatever lives there next: another variable, or the address to go back to. The program may crash at once, or much later, or seem to work. This is a **buffer overflow**, one of the most common serious bugs in firmware.
+
+      So every write into a buffer needs a check:
+
+      ```c
+      if (length < (int)sizeof line - 1) {
+          line[length] = c;
+          length++;
+      }
+      ```
+
+      `sizeof line` is the size of the array in bytes. It is an unsigned number, so cast it to `int` before you compare it with one. The `- 1` keeps room for the zero.
+    challenges:
+      - id: read-a-line
+        task: |
+          Read a line into a buffer of 8 bytes and print it back when the line ends (`\n`). Longer lines are cut off after **7** characters, and nothing else is harmed. Empty the buffer for the next line.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              char line[8];
+              int length = 0;
+
+              while (true) {
+                  int c = getchar();
+                  if (c == '\n') {
+                      line[length] = '\0';
+                      printf("%s\n", line);
+                      length = 0;
+                  } else {
+                      line[length] = c;   // no check
+                      length++;
+                  }
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                char line[8];
+                int length = 0;
+
+                while (true) {
+                    int c = getchar();
+                    if (c == '\n') {
+                        line[length] = '\0';
+                        printf("%s\n", line);
+                        length = 0;
+                    } else if (length < (int)sizeof line - 1) {
+                        line[length] = c;
+                        length++;
+                    }
+                }
+            }
+        hints:
+          - Only store a character while there is room for it and for the final zero.
+          - "else if (length < (int)sizeof line - 1) { ... }"
+        check:
+          - wait: 20
+          - send: "abc\n"
+          - prints: abc
+          - send: "abcdefghijklmnopqrstuvwxyz\n"
+          - prints: abcdefg
+          - send: "ok\n"
+          - prints: ok
+  - id: const
+    title: const and passing arrays
+    lesson: |
+      `const` says that a value must not change. The compiler refuses any line that tries.
+
+      ```c
+      const int beats[4] = {100, 100, 300, 100};
+      ```
+
+      A function cannot know how long an array is from the pointer alone, so you pass the length too. `const int *values` promises that the function only reads:
+
+      ```c
+      void play(const int *times, int count);
+      ```
+
+      Put `const` on everything that does not change. It catches mistakes, and on a microcontroller it lets data stay in flash, as module 9 shows.
+    challenges:
+      - id: rhythm
+        task: |
+          The table holds times in ms. Write `play`, which turns the LED on for the first time, off for the second, on for the third, and so on, to the end of the table. `main` calls it again and again.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include "pico/stdlib.h"
+
+          const int beats[4] = {100, 100, 300, 100};
+
+          void play(const int *times, int count) {
+              // times[0] is on, times[1] off, times[2] on ...
+          }
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  play(beats, 4);
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+          code: |
+            #include "pico/stdlib.h"
+
+            const int beats[4] = {100, 100, 300, 100};
+
+            void play(const int *times, int count) {
+                for (int i = 0; i < count; i++) {
+                    gpio_put(15, i % 2 == 0);
+                    sleep_ms(times[i]);
+                }
+            }
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                while (true) {
+                    play(beats, 4);
+                }
+            }
+        hints:
+          - Even indexes are on and odd indexes are off. The remainder after dividing by 2 tells them apart.
+          - "for (int i = 0; i < count; i++) { gpio_put(15, i % 2 == 0); sleep_ms(times[i]); }"
+        check:
+          - pattern: [red 100, off 100, red 300, off 100]
+            times: 2

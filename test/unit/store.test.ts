@@ -36,3 +36,29 @@ test("an empty program stays empty, and damaged data gives a fresh bench", async
   expect(damaged.store.getState().bench).toEqual({ board: emptyBoard(), code: EXAMPLE, language: "c" });
   expect((await open("{not json")).store.getState().settings.theme).toBe("system");
 });
+
+test("work on a challenge is kept beside the bench, and starts out untouched", async () => {
+  const { store, reload } = await open();
+  expect(store.workOn(store.getState(), "a/b")).toEqual({ done: false, hints: 0 });
+  const board = addPart(emptyBoard(), { kind: "led", color: "red" }, ["e30", "e31"]);
+  store.patchWork("a/b", { board, code: "", hints: 1 });
+  store.patchWork("a/b", { done: true });
+  store.patchWork("c/d", { hints: 2 });
+  const { store: again } = await reload();
+  expect(again.getState().learn).toEqual({ "a/b": { board, code: "", done: true, hints: 1 }, "c/d": { done: false, hints: 2 } });
+});
+
+test("damaged work is mended piece by piece", async () => {
+  const saved = { learn: { a: null, b: { board: 7, code: 3, done: "yes", hints: -1 }, c: { hints: 1.5 }, d: { hints: "2" }, e: { hints: 0, done: 1 }, f: { hints: 1 } } };
+  const { store } = await open(saved);
+  const none = { done: false, hints: 0 };
+  expect(store.getState().learn).toEqual({ a: none, b: { board: emptyBoard(), ...none }, c: none, d: none, e: none, f: { done: false, hints: 1 } });
+  expect((await open({ version: 1 })).store.getState().learn).toEqual({});
+});
+
+test("a part of a challenge can be taken back to its start", async () => {
+  const { store, reload } = await open({ learn: { a: { code: "x", board: emptyBoard(), done: true, hints: 1 } } });
+  store.patchWork("a", { code: undefined, board: undefined });
+  const { store: again } = await reload();
+  expect(again.getState().learn.a).toEqual({ done: true, hints: 1 });
+});

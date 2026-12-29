@@ -1091,3 +1091,43 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
   .bench-editor { flex: 1; min-height: 8rem; max-height: none; }
   .bench-editor .cm-editor { max-height: none; }
 }
+
+/* ---------- the course */
+.learn-index { max-width: 52rem; margin: 0 auto; }
+.learn-index h3 { margin: 0.9rem 0 0.1rem; font-size: 1.05rem; }
+.learn-index .module:hover { border-color: var(--line); }
+.bench-page .step-text { position: static; max-height: none; height: auto; padding: 1.2rem 1.3rem; min-width: 0; }
+.bench-page .step-text h1 { font-size: 1.45rem; margin: 0 0 0.6rem; }
+.bench-page .step-text .md p { margin: 0.7rem 0; }
+.bench-page .step-text .task-card p, .bench-page .step-text .actions { margin: 0.5rem 0; }
+.hint-list { margin: 0; padding-left: 1.3rem; color: var(--hint-fg); }
+.hint-list:empty { display: none; }
+.hint-list li { margin: 0.35rem 0; padding: 0.4rem 0.6rem; background: var(--hint-bg); border: 1px solid var(--hint-line); border-radius: var(--radius-sm); }
+.bench-page .banner-pass { font-weight: 600; padding: 0.45rem 0.75rem; border-radius: var(--radius-sm); color: var(--pass-fg); background: var(--pass-bg); border: 1px solid var(--pass-line); }
+@media (min-width: 1024px) {
+  /* Lesson and bench side by side. On a narrower screen the editor goes below the bench, and the page scrolls. */
+  .bench-page.with-lesson { grid-template-columns: minmax(19rem, 2fr) minmax(0, 3fr); height: auto; align-items: start; }
+  .with-lesson .step-text { grid-row: span 2; position: sticky; top: calc(var(--header-h) + 0.5rem); max-height: calc(100vh - var(--header-h) - 1rem); overflow: auto; }
+  .with-lesson .bench-scene { flex: none; height: 56vh; }
+  .with-lesson .bench-panel { max-height: 24rem; }
+  .with-lesson .bench-editor { flex: none; max-height: 60vh; }
+  .with-lesson .bench-editor .cm-editor { max-height: 60vh; }
+}
+@media (min-width: 1360px) {
+  /* Room for all three: the lesson, the bench, and the program with its console. Each scrolls by itself. */
+  .bench-page.with-lesson { grid-template-columns: minmax(19rem, 1fr) minmax(0, 1.45fr) minmax(21rem, 1fr); height: calc(100vh - var(--header-h)); min-height: 40rem; align-items: stretch; }
+  .with-lesson .step-text { grid-row: auto; position: static; max-height: none; min-height: 0; }
+  .with-lesson .bench-scene { flex: 1 1 60%; height: auto; }
+  .with-lesson .bench-panel { max-height: 48%; }
+  .with-lesson .bench-right { overflow-y: auto; }
+  .with-lesson .bench-editor { flex: 1 0 14rem; max-height: none; }
+  .with-lesson .bench-editor .cm-editor { max-height: none; }
+}
+@media (min-width: 1024px) {
+  /* Without a program there is no column for it: the check and its result stand above the bench. */
+  .bench-page.with-lesson.no-code { grid-template-columns: minmax(19rem, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; height: auto; align-items: start; }
+  .with-lesson.no-code .step-text { grid-row: 1 / span 2; grid-column: 1; position: sticky; top: calc(var(--header-h) + 0.5rem); max-height: calc(100vh - var(--header-h) - 1rem); overflow: auto; }
+  .with-lesson.no-code .bench-right { grid-row: 1; grid-column: 2; overflow: visible; }
+  .with-lesson.no-code .bench-left { grid-row: 2; grid-column: 2; }
+  .with-lesson.no-code .bench-scene { flex: none; height: 56vh; }
+}

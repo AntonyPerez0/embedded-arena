@@ -1,0 +1,352 @@
+number: 4
+phase: 1
+title: Inputs
+summary: Buttons, pull-ups and pull-downs, floating pins, and contacts that bounce.
+steps:
+  - id: read-a-button
+    title: Read a button
+    lesson: |
+      A pin can also **listen**. `gpio_get(pin)` gives `true` (1) when the pin's voltage is high and `false` (0) when it is low. A new pin from `gpio_init` is an input already.
+
+      A **button** joins two sets of its legs while you press it. It sits across the trench.
+
+      A pin needs a definite level when the button is open. A **pull-up** is a weak resistor to 3.3 V inside the chip. `gpio_pull_up(14)` switches it on. Then:
+
+      - button open: the pull-up holds the pin high, so it reads 1;
+      - button pressed: the button joins the pin to GND, so it reads 0.
+
+      So pressed reads as **0**. The `!` sign means "not": `!gpio_get(14)` is true while the button is pressed.
+
+      To press the button here, use **Press** in the list under the bench, or press on it in the 3D view.
+    challenges:
+      - id: light-while-pressed
+        task: |
+          The button is between **GP14** and GND. Light the LED on GP15 **while the button is pressed**, and keep it dark while it is not.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+
+              while (true) {
+                  // Set GP15 from what GP14 reads.
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - button e40
+            - wire blue GP14 a40
+            - wire black GND j42
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+
+                while (true) {
+                    gpio_put(15, !gpio_get(14));
+                }
+            }
+        hints:
+          - Pressed reads 0, and the LED needs 1.
+          - "gpio_put(15, !gpio_get(14));"
+        check:
+          - wait: 30
+          - dark: red
+            for: 100
+          - press: button
+          - wait: 30
+          - lit: red
+            for: 100
+          - release: button
+          - wait: 30
+          - dark: red
+            for: 100
+  - id: floating
+    title: Floating pins and pull-downs
+    lesson: |
+      A pin that is joined to nothing is **floating**. It picks up electrical noise from the room, so it reads 1 and 0 as it pleases. A program that reads it seems to act on its own.
+
+      The fix is a resistor that holds the pin at one level while nothing else drives it:
+
+      - a **pull-up** goes from the pin to 3.3 V;
+      - a **pull-down** goes from the pin to GND.
+
+      The chip has both inside. You can also use a real resistor, about 10 kΩ. It is large enough that pressing the button wins easily, and hardly any current flows through it.
+
+      `gpio_disable_pulls(pin)` switches both internal resistors off.
+    challenges:
+      - id: add-pull-down
+        task: |
+          Here the button joins **GP14 to 3V3**, and the program has switched the internal pulls off. Watch the LED flicker. Add a **10 kΩ pull-down** resistor on the bench, from the row of GP14's wire to GND, so that the LED is only lit while you press. Leave the program as it is.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire red 3V3 j42
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_disable_pulls(14);
+
+              while (true) {
+                  gpio_put(15, gpio_get(14));
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - button e40
+            - wire blue GP14 a40
+            - wire red 3V3 j42
+            - resistor 10000 b40 b44
+            - wire black GND a44
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_disable_pulls(14);
+
+                while (true) {
+                    gpio_put(15, gpio_get(14));
+                }
+            }
+        hints:
+          - The pin's wire is in row 40. One end of the resistor goes there.
+          - "Add a 10 kΩ resistor from b40 to b44, then a wire from a44 to GND."
+        check:
+          - wait: 30
+          - dark: red
+            for: 300
+          - press: button
+          - wait: 30
+          - lit: red
+            for: 100
+          - release: button
+          - wait: 30
+          - dark: red
+            for: 300
+  - id: bounce
+    title: Bounce and debouncing
+    lesson: |
+      A button's metal contacts do not close cleanly. For a few milliseconds they **bounce**: closed, open, closed. The chip is fast enough to see every one of those.
+
+      To count presses, you act on the **change**, not on the level. Keep what the pin read before:
+
+      ```c
+      bool was = false;
+      while (true) {
+          bool now = !gpio_get(14);
+          if (now && !was) {
+              // the button went down
+          }
+          was = now;
+      }
+      ```
+
+      `bool` is a variable that is `true` or `false`. `&&` means "and".
+
+      With bounce, this counts one press several times. The simplest cure, called **debouncing**, is to wait a little after any change before you look again, for example `sleep_ms(10)`. By then the contacts have settled.
+    challenges:
+      - id: count-presses
+        task: |
+          Count the presses of the button on GP14. After each press print the new count, once: `1`, then `2`, and so on. The starting code counts some presses more than once.
+        bench:
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(14);
+              gpio_pull_up(14);
+              bool was = false;
+              int count = 0;
+
+              while (true) {
+                  bool now = !gpio_get(14);
+                  if (now && !was) {
+                      count++;
+                      printf("%d\n", count);
+                  }
+                  was = now;
+              }
+          }
+        solution:
+          bench:
+            - button e40
+            - wire blue GP14 a40
+            - wire black GND j42
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(14);
+                gpio_pull_up(14);
+                bool was = false;
+                int count = 0;
+
+                while (true) {
+                    bool now = !gpio_get(14);
+                    if (now && !was) {
+                        count++;
+                        printf("%d\n", count);
+                    }
+                    if (now != was) {
+                        sleep_ms(10);
+                    }
+                    was = now;
+                }
+            }
+        hints:
+          - Wait a little when the reading changes, both when the button goes down and when it comes up.
+          - "if (now != was) { sleep_ms(10); }"
+        check:
+          - wait: 30
+          - press: button
+          - wait: 60
+          - prints: "1"
+          - release: button
+          - wait: 60
+          - press: button
+          - wait: 60
+          - prints: "2"
+          - release: button
+          - wait: 60
+          - press: button
+          - wait: 60
+          - prints: "3"
+          - release: button
+          - quiet: 100
+  - id: toggle
+    title: A press that stays
+    lesson: |
+      A light switch stays where you leave it. A button does not, so the program has to remember.
+
+      Keep a variable for whether the light is on, and flip it at each press:
+
+      ```c
+      is_on = !is_on;
+      gpio_put(15, is_on);
+      ```
+
+      The variable holds the **state** of your program. You will meet that word again.
+    challenges:
+      - id: toggle-light
+        task: |
+          Each press of the button switches the LED over: on, then off, then on. It must not change when you let go.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+
+              while (true) {
+                  gpio_put(15, !gpio_get(14));
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+            - button e40
+            - wire blue GP14 a40
+            - wire black GND j42
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                bool was = false;
+                bool is_on = false;
+
+                while (true) {
+                    bool now = !gpio_get(14);
+                    if (now && !was) {
+                        is_on = !is_on;
+                        gpio_put(15, is_on);
+                    }
+                    if (now != was) {
+                        sleep_ms(10);
+                    }
+                    was = now;
+                }
+            }
+        hints:
+          - Start from the debounced edge detector of the last step.
+          - In place of counting, flip a bool and give it to gpio_put.
+        check:
+          - wait: 30
+          - dark: red
+            for: 100
+          - press: button
+          - wait: 60
+          - lit: red
+            for: 50
+          - release: button
+          - wait: 60
+          - lit: red
+            for: 100
+          - press: button
+          - wait: 60
+          - dark: red
+            for: 50
+          - release: button
+          - wait: 60
+          - dark: red
+            for: 100
+          - press: button
+          - wait: 60
+          - lit: red

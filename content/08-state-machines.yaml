@@ -1,0 +1,355 @@
+number: 8
+phase: 2
+title: Structs, enums and state machines
+summary: A traffic light done properly.
+steps:
+  - id: enum-states
+    title: Name the states
+    lesson: |
+      A traffic light is always in exactly one of a few **states**, and moves between them in a fixed order. A program built that way is a **state machine**.
+
+      An `enum` gives names to a set of choices:
+
+      ```c
+      enum light { RED, RED_YELLOW, GREEN, YELLOW };
+      enum light state = RED;
+      ```
+
+      `switch` runs the code for the current value:
+
+      ```c
+      switch (state) {
+          case RED:
+              // show red, wait
+              state = RED_YELLOW;
+              break;
+          case RED_YELLOW:
+              ...
+      }
+      ```
+
+      `break` leaves the switch. Without it the code runs on into the next case. If you leave a state out, the compiler warns you.
+
+      The times in these exercises are far shorter than on a street, so that you do not have to wait.
+    challenges:
+      - id: traffic
+        task: |
+          Red is on GP10, yellow on GP11, green on GP12. Run this cycle: **red** 400 ms, **red and yellow** 150 ms, **green** 400 ms, **yellow** 150 ms, then red again.
+        bench: &lights
+          - wire orange GP10 a27
+          - resistor 330 e27 f27
+          - led red j27 top-21
+          - wire yellow GP11 a31
+          - resistor 330 e31 f31
+          - led yellow j31 top-25
+          - wire green GP12 a35
+          - resistor 330 e35 f35
+          - led green j35 top-28
+          - wire black GND top-1
+        code: |
+          #include "pico/stdlib.h"
+
+          #define RED_BIT    (1 << 10)
+          #define YELLOW_BIT (1 << 11)
+          #define GREEN_BIT  (1 << 12)
+          #define ALL (RED_BIT | YELLOW_BIT | GREEN_BIT)
+
+          enum light { RED, RED_YELLOW, GREEN, YELLOW };
+
+          int main(void) {
+              gpio_init_mask(ALL);
+              gpio_set_dir_out_masked(ALL);
+              enum light state = RED;
+
+              while (true) {
+                  switch (state) {
+                      case RED:
+                          gpio_put_masked(ALL, RED_BIT);
+                          sleep_ms(400);
+                          break;
+                      case RED_YELLOW:
+                      case GREEN:
+                      case YELLOW:
+                          break;
+                  }
+              }
+          }
+        solution:
+          bench: *lights
+          code: |
+            #include "pico/stdlib.h"
+
+            #define RED_BIT    (1 << 10)
+            #define YELLOW_BIT (1 << 11)
+            #define GREEN_BIT  (1 << 12)
+            #define ALL (RED_BIT | YELLOW_BIT | GREEN_BIT)
+
+            enum light { RED, RED_YELLOW, GREEN, YELLOW };
+
+            int main(void) {
+                gpio_init_mask(ALL);
+                gpio_set_dir_out_masked(ALL);
+                enum light state = RED;
+
+                while (true) {
+                    switch (state) {
+                        case RED:
+                            gpio_put_masked(ALL, RED_BIT);
+                            sleep_ms(400);
+                            state = RED_YELLOW;
+                            break;
+                        case RED_YELLOW:
+                            gpio_put_masked(ALL, RED_BIT | YELLOW_BIT);
+                            sleep_ms(150);
+                            state = GREEN;
+                            break;
+                        case GREEN:
+                            gpio_put_masked(ALL, GREEN_BIT);
+                            sleep_ms(400);
+                            state = YELLOW;
+                            break;
+                        case YELLOW:
+                            gpio_put_masked(ALL, YELLOW_BIT);
+                            sleep_ms(150);
+                            state = RED;
+                            break;
+                    }
+                }
+            }
+        hints:
+          - Each case shows its lights, waits, sets the next state and breaks.
+          - "Red and yellow together is RED_BIT | YELLOW_BIT."
+        check:
+          - pattern: [red 400, red+yellow 150, green 400, yellow 150]
+            times: 2
+  - id: struct-table
+    title: Structs and tables
+    lesson: |
+      A `struct` groups values that belong together:
+
+      ```c
+      struct phase {
+          uint32_t lights;
+          int ms;
+          const char *name;
+      };
+      ```
+
+      `const char *` is a pointer to text that does not change. An array of structs is a **table**, and a dot reaches a field: `phases[0].ms`.
+
+      ```c
+      const struct phase phases[] = {
+          { RED_BIT, 400, "stop" },
+          ...
+      };
+      ```
+
+      `sizeof phases / sizeof phases[0]` is the number of rows: the size of the whole table divided by the size of one row.
+
+      With a table, one short loop runs any sequence. To change the sequence you change data, not logic.
+    challenges:
+      - id: table-driven
+        task: |
+          Drive the lights from a table, and print each phase's name as it starts: **stop** (red, 400 ms), **go** (green, 400 ms), **caution** (yellow, 150 ms), then again.
+        bench: *lights
+        code: |
+          #include <stdio.h>
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          #define RED_BIT    (1 << 10)
+          #define YELLOW_BIT (1 << 11)
+          #define GREEN_BIT  (1 << 12)
+          #define ALL (RED_BIT | YELLOW_BIT | GREEN_BIT)
+
+          struct phase {
+              uint32_t lights;
+              int ms;
+              const char *name;
+          };
+
+          const struct phase phases[] = {
+              { RED_BIT, 400, "stop" },
+              // Add the other two.
+          };
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init_mask(ALL);
+              gpio_set_dir_out_masked(ALL);
+              int count = sizeof phases / sizeof phases[0];
+
+              while (true) {
+                  for (int i = 0; i < count; i++) {
+                      // Print the name, show the lights, wait.
+                  }
+              }
+          }
+        solution:
+          bench: *lights
+          code: |
+            #include <stdio.h>
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            #define RED_BIT    (1 << 10)
+            #define YELLOW_BIT (1 << 11)
+            #define GREEN_BIT  (1 << 12)
+            #define ALL (RED_BIT | YELLOW_BIT | GREEN_BIT)
+
+            struct phase {
+                uint32_t lights;
+                int ms;
+                const char *name;
+            };
+
+            const struct phase phases[] = {
+                { RED_BIT, 400, "stop" },
+                { GREEN_BIT, 400, "go" },
+                { YELLOW_BIT, 150, "caution" },
+            };
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init_mask(ALL);
+                gpio_set_dir_out_masked(ALL);
+                int count = sizeof phases / sizeof phases[0];
+
+                while (true) {
+                    for (int i = 0; i < count; i++) {
+                        printf("%s\n", phases[i].name);
+                        gpio_put_masked(ALL, phases[i].lights);
+                        sleep_ms(phases[i].ms);
+                    }
+                }
+            }
+        hints:
+          - Each row of the table is { lights, ms, name }.
+          - "In the loop: print phases[i].name, then gpio_put_masked(ALL, phases[i].lights); and sleep_ms(phases[i].ms);"
+        check:
+          - pattern: [red 400, green 400, yellow 150]
+            times: 2
+          - prints: stop
+          - prints: go
+          - prints: caution
+          - prints: stop
+  - id: events
+    title: States that wait for events
+    lesson: |
+      A state machine does not have to move by time alone. It can stay in a state until something happens, such as a button press. Such a thing is an **event**.
+
+      For each state ask two questions: what do the outputs show, and what makes it move on?
+
+      | State | Shows | Leaves when |
+      |---|---|---|
+      | GREEN | green | the button is pressed |
+      | YELLOW | yellow | 300 ms have passed |
+      | RED | red | 600 ms have passed |
+
+      A state that waits for a press simply does not change `state` until it sees one.
+    challenges:
+      - id: crossing
+        task: |
+          A crossing for people on foot. The light stays **green** until the button on GP14 is pressed. Then **yellow** for 300 ms, then **red** for 600 ms, then green again.
+        bench: &crossing
+          - wire orange GP10 a27
+          - resistor 330 e27 f27
+          - led red j27 top-21
+          - wire yellow GP11 a31
+          - resistor 330 e31 f31
+          - led yellow j31 top-25
+          - wire green GP12 a35
+          - resistor 330 e35 f35
+          - led green j35 top-28
+          - wire black GND top-1
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include "pico/stdlib.h"
+
+          #define RED_BIT    (1 << 10)
+          #define YELLOW_BIT (1 << 11)
+          #define GREEN_BIT  (1 << 12)
+          #define ALL (RED_BIT | YELLOW_BIT | GREEN_BIT)
+
+          enum light { GREEN, YELLOW, RED };
+
+          int main(void) {
+              gpio_init_mask(ALL);
+              gpio_set_dir_out_masked(ALL);
+              gpio_init(14);
+              gpio_pull_up(14);
+              enum light state = GREEN;
+
+              while (true) {
+                  switch (state) {
+                      case GREEN:
+                          gpio_put_masked(ALL, GREEN_BIT);
+                          break;
+                      case YELLOW:
+                      case RED:
+                          break;
+                  }
+              }
+          }
+        solution:
+          bench: *crossing
+          code: |
+            #include "pico/stdlib.h"
+
+            #define RED_BIT    (1 << 10)
+            #define YELLOW_BIT (1 << 11)
+            #define GREEN_BIT  (1 << 12)
+            #define ALL (RED_BIT | YELLOW_BIT | GREEN_BIT)
+
+            enum light { GREEN, YELLOW, RED };
+
+            int main(void) {
+                gpio_init_mask(ALL);
+                gpio_set_dir_out_masked(ALL);
+                gpio_init(14);
+                gpio_pull_up(14);
+                enum light state = GREEN;
+
+                while (true) {
+                    switch (state) {
+                        case GREEN:
+                            gpio_put_masked(ALL, GREEN_BIT);
+                            if (!gpio_get(14)) {
+                                state = YELLOW;
+                            }
+                            break;
+                        case YELLOW:
+                            gpio_put_masked(ALL, YELLOW_BIT);
+                            sleep_ms(300);
+                            state = RED;
+                            break;
+                        case RED:
+                            gpio_put_masked(ALL, RED_BIT);
+                            sleep_ms(600);
+                            state = GREEN;
+                            break;
+                    }
+                }
+            }
+        hints:
+          - In GREEN, look at the button and change state only when it reads 0.
+          - YELLOW and RED each show their light, wait, and set the next state.
+        check:
+          - wait: 30
+          - lit: green
+            for: 500
+          - press: button
+          - wait: 100
+          - release: button
+          - lit: yellow
+            for: 100
+          - wait: 200
+          - lit: red
+            for: 300
+          - dark: green
+          - wait: 400
+          - lit: green
+            for: 300
+          - dark: red

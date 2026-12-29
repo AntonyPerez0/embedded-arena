@@ -93,6 +93,12 @@ async function runProgram(page, text) {
 const reading = (page, led, pattern) => page.waitForFunction(
   ([led, source]) => new RegExp(source).test(document.querySelector(`[data-led="${led}"]`)?.textContent ?? ""), [led, pattern.source], { timeout: 60_000 });
 
+/** Presses Check and waits for what it says. */
+async function check(page, pattern) {
+  await page.getByRole("button", { name: /(^Check$|and check$)/ }).click();
+  await page.getByRole("status", { name: "Result of the check" }).getByText(pattern).waitFor({ timeout: 90_000 });
+}
+
 const journeys = {
   async "the home page opens, and the theme choice survives a reload"(page, url) {
     await page.goto(`${url}/`);
@@ -106,6 +112,66 @@ const journeys = {
   },
   async "an unknown address says so"(page, url) {
     await page.goto(`${url}/no-such-page/`);
+    await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  },
+  async "learn: a wrong wiring is rejected with a reason, a hint helps, and the finished step is remembered"(page, url) {
+    await openFlat(page, url);
+    await page.getByRole("link", { name: "Learn" }).first().click();
+    await page.getByRole("heading", { level: 1, name: "Learn" }).waitFor();
+    await accessible(page, "learn, dark");
+    await page.getByRole("link", { name: "Start: A loop for the current" }).click();
+    await page.getByRole("heading", { level: 1, name: "A loop for the current" }).waitFor();
+    await check(page, "Nothing else is connected to the short leg of the red LED, in hole d30.");
+    await page.getByRole("button", { name: "Challenge 2" }).click();
+    await check(page, /The red LED is in backwards\./);
+    await accessible(page, "step with a rejected wiring");
+
+    await page.getByRole("button", { name: "Show a hint (1 of 2)" }).click();
+    await page.getByRole("list", { name: "Hints" }).getByText("Look at which row holds the long leg.").waitFor();
+    assert.equal(await page.getByRole("list", { name: "Hints" }).getByRole("listitem").count(), 1);
+    await page.getByRole("button", { name: "Show the solution" }).click();
+    await page.getByRole("region", { name: "Solution" }).getByText("Red LED, long leg in d29, short leg in d30").waitFor();
+    await page.getByRole("button", { name: "Remove red LED led1" }).press("Enter");
+    await connect(page, "LED", "Red", "d29", "d30");
+    await check(page, /^Passed\./);
+
+    await page.getByRole("button", { name: "Challenge 1", exact: false }).first().click();
+    await connect(page, "Jumper wire", "Red", "3V3", "a25");
+    await connect(page, "Jumper wire", "Black", "a30", "GND");
+    await check(page, /^Passed\./);
+    await page.getByText("Done", { exact: true }).waitFor();
+
+    // The work, the hint and the tick are still there after a reload.
+    await page.reload();
+    await page.getByText("Done", { exact: true }).waitFor();
+    await page.getByRole("rowheader", { name: "Red wire wire1" }).waitFor();
+    await page.getByRole("button", { name: /Challenge 2/ }).click();
+    await page.getByRole("list", { name: "Hints" }).getByRole("listitem").waitFor();
+    await page.getByRole("link", { name: "Learn" }).first().click();
+    await page.getByText("1 of 35 steps done.").waitFor();
+  },
+  async "learn: write a program, have it judged, and do it on a phone in the light theme"(page, url) {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.addInitScript(() => {
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+        return /webgl/.test(kind) ? null : getContext.call(this, kind, ...rest);
+      };
+    });
+    await page.goto(`${url}/learn/first-program/`);
+    await page.getByRole("heading", { level: 1, name: "Your first program" }).waitFor();
+    await check(page, /No current flows through the red LED\./);
+    await page.getByRole("textbox", { name: "Program" }).click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.insertText('#include "pico/stdlib.h"\nint main(void) {\n    gpio_init(15);\n    gpio_set_dir(15, GPIO_OUT);\n    gpio_put(15, 1);\n    while (true) {}\n}\n');
+    await check(page, /^Passed\./);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), "the page is wider than the phone");
+    await accessible(page, "step on a phone, light");
+    await page.goto(`${url}/learn/`);
+    await page.getByText("1 of 35 steps done.").waitFor();
+    await accessible(page, "learn, light");
+    await page.goto(`${url}/learn/no-such-step/`);
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
   },
   async "bench panel: wire an LED with the keyboard, run the blink and see it lit"(page, url) {

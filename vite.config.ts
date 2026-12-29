@@ -1,9 +1,17 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { parse } from "yaml";
+import type { Plugin } from "vite";
+
+/** The course files in content/ become modules that hold their data. */
+const yaml: Plugin = {
+  name: "yaml",
+  transform: (text, id) => (id.endsWith(".yaml") ? { code: `export default ${JSON.stringify(parse(text))}`, map: null, moduleType: "js" } : null),
+};
 
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/",
-  plugins: [react()],
+  plugins: [react(), yaml],
   worker: { format: "es" },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
   test: {

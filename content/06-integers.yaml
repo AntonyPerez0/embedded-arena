@@ -1,0 +1,277 @@
+number: 6
+phase: 2
+title: Integers that bite
+summary: Fixed-width types, overflow, signed and unsigned numbers, and integer promotion.
+steps:
+  - id: fixed-width
+    title: Fixed widths and overflow
+    lesson: |
+      How big is an `int`? It depends on the chip. Firmware often needs an exact size, so it uses the types from `<stdint.h>`:
+
+      | Type | Bits | Holds |
+      |---|---|---|
+      | `uint8_t` | 8 | 0 to 255 |
+      | `int8_t` | 8 | −128 to 127 |
+      | `uint16_t` | 16 | 0 to 65535 |
+      | `uint32_t` | 32 | 0 to about 4 thousand million |
+
+      `u` means **unsigned**: no negative numbers.
+
+      When an unsigned value goes past the top, it starts again at 0, like the mileage counter of a car. This is called **wrapping**. For a `uint8_t`, 255 + 1 is 0, and 200 + 100 is 44 (300 − 256).
+
+      Sometimes wrapping is what you want. Sometimes it is a bug, and you want the value to stop at the top instead. That is called **saturating**.
+    challenges:
+      - id: wrap
+        task: |
+          Each time a `+` arrives, add 100 to a counter that is **8 bits** wide, and print it. You should see `100`, `200`, then `44`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              int counter = 0;
+
+              while (true) {
+                  if (getchar() == '+') {
+                      counter += 100;
+                      printf("%d\n", counter);
+                  }
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                uint8_t counter = 0;
+
+                while (true) {
+                    if (getchar() == '+') {
+                        counter += 100;
+                        printf("%d\n", counter);
+                    }
+                }
+            }
+        hints:
+          - The type of the counter decides where it wraps.
+          - "uint8_t counter = 0;"
+        check:
+          - wait: 20
+          - send: "+"
+          - prints: "100"
+          - send: "+"
+          - prints: "200"
+          - send: "+"
+          - prints: "44"
+          - send: "+"
+          - prints: "144"
+      - id: saturate
+        task: |
+          Now make the counter **stop at 255** instead of wrapping: `100`, `200`, `255`, `255`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              uint8_t counter = 0;
+
+              while (true) {
+                  if (getchar() == '+') {
+                      counter += 100;
+                      printf("%d\n", counter);
+                  }
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                uint8_t counter = 0;
+
+                while (true) {
+                    if (getchar() == '+') {
+                        if (counter > 255 - 100) {
+                            counter = 255;
+                        } else {
+                            counter += 100;
+                        }
+                        printf("%d\n", counter);
+                    }
+                }
+            }
+        hints:
+          - Check before you add, because after it wrapped the value is already wrong.
+          - "if (counter > 255 - 100) counter = 255; else counter += 100;"
+        check:
+          - wait: 20
+          - send: "+"
+          - prints: "100"
+          - send: "+"
+          - prints: "200"
+          - send: "+"
+          - prints: "255"
+          - send: "+"
+          - prints: "255"
+  - id: unsigned-loops
+    title: Unsigned values are never negative
+    lesson: |
+      An unsigned value is never below zero. Take 1 away from a `uint8_t` that holds 0, and it holds 255.
+
+      That makes this loop endless:
+
+      ```c
+      for (uint8_t i = 3; i >= 0; i--) {   // wrong
+      ```
+
+      `i >= 0` is always true, so after 0 comes 255.
+
+      Use a signed type when a value may go below zero, or write the condition so that it does not need to.
+
+      Mixing signed and unsigned in a comparison is a trap too: `-1 > 1u` is true, because −1 is turned into a very large unsigned number first. The compiler warns about it. Read its warnings.
+    challenges:
+      - id: countdown
+        task: |
+          This countdown should print `3`, `2`, `1`, `0`, then `go`, once. Fix it.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+
+              for (uint8_t i = 3; i >= 0; i--) {
+                  printf("%d\n", i);
+                  sleep_ms(50);
+              }
+              printf("go\n");
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+
+                for (int8_t i = 3; i >= 0; i--) {
+                    printf("%d\n", i);
+                    sleep_ms(50);
+                }
+                printf("go\n");
+
+                while (true) {
+                }
+            }
+        hints:
+          - Which values can i hold? Can the condition ever be false?
+          - Make i a signed type, such as int8_t or int.
+        check:
+          - prints: "3"
+          - prints: "2"
+          - prints: "1"
+          - prints: "0"
+          - prints: go
+          - quiet: 200
+  - id: promotion
+    title: Integer promotion
+    lesson: |
+      Before C does arithmetic on values smaller than an `int`, it turns them into `int`. This is **integer promotion**.
+
+      ```c
+      uint8_t a = 4;
+      uint8_t b = 250;
+      int difference = a - b;          // -246, not 10
+      uint8_t wrapped = (uint8_t)(a - b);   // 10
+      ```
+
+      `(uint8_t)(...)` is a **cast**: it turns a value into that type, here by keeping the lowest 8 bits.
+
+      This matters for time. A small clock that counts ticks wraps round all the time. The time that has passed since `then` is still `(uint8_t)(now - then)`, as long as you cut the result back to the clock's width.
+    challenges:
+      - id: ticks-passed
+        task: |
+          You type two readings of an 8-bit clock, first `then` and then `now`, each followed by a space. Print how many ticks passed. For `250 4` print `10`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include <stdint.h>
+          #include "pico/stdlib.h"
+
+          // Reads digits up to the next space and gives back their value.
+          int read_number(void) {
+              int value = 0;
+              for (int c = getchar(); c != ' '; c = getchar()) {
+                  value = value * 10 + (c - '0');
+              }
+              return value;
+          }
+
+          int main(void) {
+              stdio_init_all();
+
+              while (true) {
+                  uint8_t then = read_number();
+                  uint8_t now = read_number();
+                  int passed = now - then;
+                  printf("%d\n", passed);
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include <stdint.h>
+            #include "pico/stdlib.h"
+
+            // Reads digits up to the next space and gives back their value.
+            int read_number(void) {
+                int value = 0;
+                for (int c = getchar(); c != ' '; c = getchar()) {
+                    value = value * 10 + (c - '0');
+                }
+                return value;
+            }
+
+            int main(void) {
+                stdio_init_all();
+
+                while (true) {
+                    uint8_t then = read_number();
+                    uint8_t now = read_number();
+                    uint8_t passed = (uint8_t)(now - then);
+                    printf("%d\n", passed);
+                }
+            }
+        hints:
+          - The subtraction is done as int, so it can be negative.
+          - "Cast the result: (uint8_t)(now - then)."
+        check:
+          - wait: 20
+          - send: "250 4 "
+          - prints: "10"
+          - send: "10 30 "
+          - prints: "20"
+          - send: "200 100 "
+          - prints: "156"

@@ -1,0 +1,305 @@
+number: 9
+phase: 2
+title: Memory
+summary: Flash, RAM, the stack, the heap, static, and why heaps are often banned.
+steps:
+  - id: flash-and-ram
+    title: Flash and RAM
+    lesson: |
+      The Pico has two main memories.
+
+      - **Flash** keeps its contents without power. It holds your program and its constants. It is 2 MB here, and the program cannot simply write to it. Its addresses, written in hex, start with `10`.
+      - **RAM** is lost at power off. It holds variables while the program runs. It is 264 kB, far less. Its addresses start with `20`.
+
+      A `const` table stays in flash and costs no RAM. A table without `const` needs room in both: the starting values are kept in flash and copied to RAM before `main` runs.
+
+      `%p` prints an address, in hex:
+
+      ```c
+      printf("table %p\n", (void *)table);
+      ```
+
+      `%p` expects a `void *`, a pointer to no particular type, so the cast `(void *)` turns the pointer into one.
+
+      The tool that joins your program together (the **linker**) can write a **map file**: a list of every function and variable with its address and size. Firmware engineers read it to see what fills the memory.
+    challenges:
+      - id: move-to-flash
+        task: |
+          The program prints where its table is: an address in RAM. Change one thing so that the table stays in **flash**. It must print an address that starts with `10`, and then the sum, `100`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int table[4] = {10, 20, 30, 40};
+
+          int main(void) {
+              stdio_init_all();
+              int sum = 0;
+              for (int i = 0; i < 4; i++) {
+                  sum += table[i];
+              }
+              printf("table %p\n", (void *)table);
+              printf("%d\n", sum);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            const int table[4] = {10, 20, 30, 40};
+
+            int main(void) {
+                stdio_init_all();
+                int sum = 0;
+                for (int i = 0; i < 4; i++) {
+                    sum += table[i];
+                }
+                printf("table %p\n", (void *)table);
+                printf("%d\n", sum);
+
+                while (true) {
+                }
+            }
+        hints:
+          - One word in front of the table's type is enough.
+          - "const int table[4] = {10, 20, 30, 40};"
+        check:
+          - prints: table 10*
+          - prints: "100"
+  - id: static
+    title: static
+    lesson: |
+      A variable inside a function is new each time the function runs, and gone when it returns.
+
+      With `static` it lives as long as the program does. It gets its first value once, and keeps what you leave in it:
+
+      ```c
+      int next_ticket(void) {
+          static int ticket = 0;
+          ticket++;
+          return ticket;
+      }
+      ```
+
+      Only this function can see it, which is safer than a **global** variable that is declared outside all functions and that any code can change.
+
+      `static` in front of a global or a function means something else: only this file can use it.
+    challenges:
+      - id: tickets
+        task: |
+          Each time a `t` arrives, print the next ticket number: `1`, `2`, `3`. Fix `next_ticket` so that it remembers, without a global variable.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int next_ticket(void) {
+              int ticket = 0;
+              ticket++;
+              return ticket;
+          }
+
+          int main(void) {
+              stdio_init_all();
+
+              while (true) {
+                  if (getchar() == 't') {
+                      printf("%d\n", next_ticket());
+                  }
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int next_ticket(void) {
+                static int ticket = 0;
+                ticket++;
+                return ticket;
+            }
+
+            int main(void) {
+                stdio_init_all();
+
+                while (true) {
+                    if (getchar() == 't') {
+                        printf("%d\n", next_ticket());
+                    }
+                }
+            }
+        hints:
+          - The variable has to outlive the call.
+          - "static int ticket = 0;"
+        check:
+          - wait: 20
+          - send: t
+          - prints: "1"
+          - send: t
+          - prints: "2"
+          - send: t
+          - prints: "3"
+  - id: stack
+    title: The stack
+    lesson: |
+      When a function is called, its local variables and the way back are put on the **stack**, a part of RAM. When it returns, they are taken off again.
+
+      The stack is small: on the Pico it is 2 kB for each core. A large local array can fill it, and a function that keeps calling itself certainly will. This **stack overflow** overwrites whatever lies beyond, and no one tells you.
+
+      On this chip the stack's addresses start with `2004`, at the top of RAM. Global and `static` variables start with `2000` or so, at the bottom.
+
+      A large buffer is better made `static`: its room is set aside when the program is built, so you know it fits.
+    challenges:
+      - id: off-the-stack
+        task: |
+          This buffer of 1000 bytes takes half the stack. Move it off the stack without making it global. The printed address must start with `2000`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          void record(void) {
+              char log[1000];
+              log[0] = 0;
+              printf("log %p\n", (void *)log);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              record();
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            void record(void) {
+                static char log[1000];
+                log[0] = 0;
+                printf("log %p\n", (void *)log);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                record();
+
+                while (true) {
+                }
+            }
+        hints:
+          - The last step showed a word that keeps a local variable off the stack.
+          - "static char log[1000];"
+        check:
+          - prints: log 2000*
+  - id: heap
+    title: The heap, and why it is often banned
+    lesson: |
+      `malloc(size)` asks for memory while the program runs, and `free(pointer)` gives it back. That memory comes from the **heap**.
+
+      Many firmware projects ban it, or allow it only at start-up:
+
+      - It can fail. `malloc` then gives `NULL`, and there may be no user to tell.
+      - Blocks of different sizes that come and go leave gaps. After days of running, there is free memory, but no single piece that is large enough. This is **fragmentation**.
+      - The time it takes is not fixed, which matters when there are deadlines.
+      - Forgetting `free` leaks memory until the device stops.
+
+      The usual answer is a **pool**: a fixed number of equal slots, made in advance. Taking one is quick, and you decide what happens when all are taken.
+
+      ```c
+      static bool used[4];
+      ```
+    challenges:
+      - id: pool
+        task: |
+          Make a pool of **4 slots**. `a` takes the lowest free slot and prints its number (0 to 3), or `full` when there is none. `f` followed by a slot number frees that slot.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              int count = 0;
+
+              while (true) {
+                  int c = getchar();
+                  if (c == 'a') {
+                      void *block = malloc(32);   // never freed
+                      if (block != NULL) {
+                          printf("%d\n", count++);
+                      }
+                  }
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define SLOTS 4
+
+            static bool used[SLOTS];
+
+            // The number of the slot taken, or -1 when all are.
+            static int take(void) {
+                for (int i = 0; i < SLOTS; i++) {
+                    if (!used[i]) {
+                        used[i] = true;
+                        return i;
+                    }
+                }
+                return -1;
+            }
+
+            int main(void) {
+                stdio_init_all();
+
+                while (true) {
+                    int c = getchar();
+                    if (c == 'a') {
+                        int slot = take();
+                        if (slot < 0) {
+                            printf("full\n");
+                        } else {
+                            printf("%d\n", slot);
+                        }
+                    } else if (c == 'f') {
+                        int slot = getchar() - '0';
+                        if (slot >= 0 && slot < SLOTS) {
+                            used[slot] = false;
+                        }
+                    }
+                }
+            }
+        hints:
+          - Keep one bool for each slot that says whether it is taken.
+          - To take, look for the first slot that is not used. To free, set its bool to false, after you check that the number is from 0 to 3.
+        check:
+          - wait: 20
+          - send: a
+          - prints: "0"
+          - send: a
+          - prints: "1"
+          - send: a
+          - prints: "2"
+          - send: a
+          - prints: "3"
+          - send: a
+          - prints: full
+          - send: f1
+          - send: a
+          - prints: "1"
+          - send: a
+          - prints: full

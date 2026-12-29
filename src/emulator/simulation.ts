@@ -323,6 +323,16 @@ export class Simulation {
     return this.logic.look(Array.from({ length: 8 }, (_, i) => this.traces.get(`logic.${i}` as Lead)?.trace ?? null), settings, this.nanos);
   }
 
+  /** The current through an LED at this moment, in amps, by the names that `readings` uses. */
+  amps(led: string): number {
+    return this.circuit.solution.leds[this.circuit.leds.indexOf(led)] ?? 0;
+  }
+
+  /** The voltage of any metal at this moment, or undefined when nothing is connected to it. */
+  volts(point: string): number | undefined {
+    return this.circuit.volts(point);
+  }
+
   /** The voltage at one of the Pico's GPIO pins, with the noise that a loose one picks up. */
   pinVolts(pin: number): number {
     const volts = this.circuit.pinVolts(pin);

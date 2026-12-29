@@ -1,0 +1,196 @@
+number: 1
+phase: 1
+title: Your first circuit
+summary: Voltage, current, resistance, a safe LED, the breadboard and the multimeter.
+steps:
+  - id: closed-loop
+    title: A loop for the current
+    lesson: |
+      Electricity is charge that moves. Three words describe it.
+
+      - **Voltage**, in volts (V), is the push between two points.
+      - **Current**, in amps (A), is how much charge passes each second. 1 mA (milliamp) is a thousandth of an amp.
+      - **Resistance**, in ohms (Ω), is how much something holds the current back.
+
+      Current only flows round a closed loop: out of a supply, through your parts, and back. Break the loop anywhere and everything stops.
+
+      The board with the chip on it is a **Pico**. When its USB cable is in, its pin **3V3** holds 3.3 V, and its pins named **GND** (ground) are the way back, at 0 V.
+
+      An **LED** is a small light. It lets current through in one direction only: in at the **long leg**, out at the **short leg**. A **resistor** limits the current so that the LED is not destroyed.
+
+      The white board is a **breadboard**. Holes have names such as a25: a column letter and a row number. In one row, holes a to e are joined inside, and holes f to j are joined inside. So two legs in the same half of a row are connected.
+
+      To add a wire, use the list under the bench: choose **Jumper wire**, type a hole or a pin name in **From hole** and **To hole**, and press Add. You can also drag parts in the 3D view.
+    challenges:
+      - id: light-it
+        task: |
+          A resistor and an LED are already in place. Add two wires so that the LED lights: one from **3V3** to hole **a25**, and one from hole **a30** to **GND**.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire red 3V3 a25
+            - wire black GND a30
+        hints:
+          - The resistor's first leg is in row 25. Anything else in a25 to e25 is joined to it.
+          - "Add a jumper wire from 3V3 to a25, then one from a30 to GND."
+        check:
+          - wait: 50
+          - lit: red
+            mA: [3, 6]
+      - id: turn-round
+        task: |
+          This loop is complete, but the LED stays dark. Find out why and fix it. **Remove** takes a part off the bench, and you can then add it again.
+        bench:
+          - resistor 330 e25 e29
+          - led red d30 d29
+          - wire red 3V3 a25
+          - wire black GND a30
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire red 3V3 a25
+            - wire black GND a30
+        hints:
+          - Look at which row holds the long leg. Current has to go in there.
+          - "Remove the LED. Add a red LED with its long leg in d29 and its short leg in d30."
+        check:
+          - wait: 50
+          - lit: red
+            mA: [3, 6]
+  - id: ohms-law
+    title: Ohm's law
+    lesson: |
+      Voltage, current and resistance are tied together by **Ohm's law**:
+
+      `current = voltage ÷ resistance`
+
+      A bigger resistance lets less current through.
+
+      An LED does not follow this law itself. While it is lit, a red LED keeps about 1.8 V across its legs. The resistor gets the rest of the supply: 3.3 V − 1.8 V = 1.5 V. So the current in the whole loop is:
+
+      `1.5 V ÷ 330 Ω = 0.0045 A = 4.5 mA`
+
+      A small LED like this one is made for at most 20 mA. A few mA is plenty to see it.
+
+      To find the resistor for a current you want, turn the law round: `resistance = voltage ÷ current`.
+
+      Resistors are sold in fixed values. 1 kΩ (kilohm) is 1000 Ω.
+    challenges:
+      - id: dim-it
+        task: |
+          The LED carries about 4.5 mA. Change the resistor so that it carries about **1.5 mA**.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire red 3V3 a25
+          - wire black GND a30
+        solution:
+          bench:
+            - resistor 1000 e25 e29
+            - led red d29 d30
+            - wire red 3V3 a25
+            - wire black GND a30
+        hints:
+          - "The resistor has 1.5 V across it. Work out 1.5 V ÷ 0.0015 A."
+          - "Remove the 330 Ω resistor and put a 1 kΩ resistor in e25 and e29."
+        check:
+          - wait: 50
+          - lit: red
+            mA: [1.2, 1.8]
+  - id: breadboard
+    title: Build it from nothing
+    lesson: |
+      Plan a circuit as a loop before you place anything: supply, resistor, LED, ground.
+
+      Then give each joint its own row. Two things are joined when they share a half row (a to e, or f to j). The trench down the middle separates the two halves.
+
+      The long strips at the edges are **rails**. All holes of one rail are joined. They are handy for ground, and their holes are named like top+5 or top-12.
+
+      If two legs of the same part are in one half row, the current goes round the part, not through it.
+    challenges:
+      - id: from-nothing
+        task: |
+          Only the Pico is on the bench. Build a circuit that lights a **green** LED from 3V3 through a resistor, with **1 to 6 mA**. You choose the holes. Rows 21 to 63 are free.
+        bench: []
+        solution:
+          bench:
+            - resistor 330 e40 e44
+            - led green d44 d45
+            - wire red 3V3 a40
+            - wire black GND a45
+        hints:
+          - "Start with the resistor, for example in e40 and e44."
+          - "Put the LED's long leg in the same half row as one end of the resistor, such as d44, and the short leg in the next row, d45."
+          - "Wire 3V3 to a40 and a45 to GND."
+        check:
+          - wait: 50
+          - lit: green
+            mA: [1, 6]
+  - id: meter-volts
+    title: Measure a voltage
+    lesson: |
+      A **multimeter** measures what you cannot see. It has a dial and two probes, red and black.
+
+      To measure **voltage**, turn the dial to volts and touch the two probes to two points. The meter shows how much higher the red point is than the black one. A minus sign means that the black probe is on the higher point.
+
+      A voltage is always measured *across* something, between its two ends. The circuit keeps running while you measure.
+
+      Open the **Multimeter** tab under the bench. In **Red probe on** and **Black probe on**, type a hole such as e25 and press Enter.
+    challenges:
+      - id: across-resistor
+        task: |
+          Measure the voltage **across the resistor**. Set the dial to **Volts, steady**, and put a probe at each end of the resistor. The reading should be positive.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire red 3V3 a25
+          - wire black GND a30
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire red 3V3 a25
+            - wire black GND a30
+            - meter volts a25 a29
+        hints:
+          - The two ends of the resistor are in row 25 and row 29. Any free hole in the same half row touches the same metal.
+          - "The end that is wired to 3V3 is higher. Put the red probe on a25 and the black probe on a29."
+        check:
+          - meter: volts
+            across: resistor
+            reads: [1.2, 1.8]
+  - id: meter-amps
+    title: Measure a current
+    lesson: |
+      To measure **current**, the current has to go *through* the meter. You open the loop, and the meter closes it again. This is called measuring **in series**.
+
+      Set the dial to amps. Put one probe on one side of the gap and the other probe on the other side.
+
+      Never put the probes of a meter in amps mode across a supply, such as on 3V3 and GND. In this mode the meter is almost a plain wire, so that would be a short circuit.
+    challenges:
+      - id: in-series
+        task: |
+          The black ground wire is missing, so the loop is open and the LED is dark. Let the **meter** close the loop: set it to **Amps, steady**, red probe on **a30**, black probe on **GND**. Read the current. The LED should light.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire red 3V3 a25
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire red 3V3 a25
+            - meter amps a30 GND
+        hints:
+          - The gap in the loop is between the LED's short leg, in row 30, and GND.
+          - Set the dial before you read. In the black probe's box, type GND.
+        check:
+          - meter: amps
+            across: led
+            reads: [0.003, 0.006]
+          - lit: red

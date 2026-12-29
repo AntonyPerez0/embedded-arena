@@ -1,0 +1,311 @@
+number: 2
+phase: 1
+title: Hello, hardware
+summary: The microcontroller, flash and reset, a main that never returns, blinking and the serial console.
+steps:
+  - id: first-program
+    title: Your first program
+    lesson: |
+      A **microcontroller** is a small computer on one chip: a processor, memory and pins that reach the outside world. The chip on the Pico is called the RP2040. Its pins that your program controls are called **GPIO** pins and are named GP0, GP1 and so on.
+
+      A program that runs on a microcontroller is called **firmware**. You write it in C.
+
+      ```c
+      #include "pico/stdlib.h"
+
+      int main(void) {
+          gpio_init(15);
+          gpio_set_dir(15, GPIO_OUT);
+          gpio_put(15, 1);
+
+          while (true) {
+          }
+      }
+      ```
+
+      - `#include "pico/stdlib.h"` brings in the Pico's ready-made functions.
+      - `int main(void) { ... }` is where the program starts. The braces hold its instructions. Each instruction ends with `;`.
+      - `gpio_init(15)` gets pin GP15 ready.
+      - `gpio_set_dir(15, GPIO_OUT)` makes it an output, so that the program decides its voltage.
+      - `gpio_put(15, 1)` puts 3.3 V on it. `0` puts 0 V on it.
+      - `while (true) { }` repeats what is between its braces for ever. Here there is nothing to repeat, so the program waits there.
+
+      Text after `//` is a comment for people. The chip ignores it.
+
+      Press **Run**. Your code is turned into instructions for the chip (**compiled**), stored in it and started.
+    challenges:
+      - id: pin-high
+        task: |
+          The LED is wired to **GP15**. Make the program light it.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              // Get GP15 ready, make it an output and set it high.
+
+              while (true) {
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_put(15, 1);
+
+                while (true) {
+                }
+            }
+        hints:
+          - You need three lines, in this order. Get the pin ready, choose its direction, then set its level.
+          - "gpio_init(15); gpio_set_dir(15, GPIO_OUT); gpio_put(15, 1);"
+        check:
+          - wait: 20
+          - lit: red
+            for: 200
+  - id: blink
+    title: Blink
+    lesson: |
+      The chip runs millions of instructions every second. To see a change, the program has to wait. `sleep_ms(200)` waits 200 milliseconds (a fifth of a second).
+
+      ```c
+      while (true) {
+          gpio_put(15, 1);
+          sleep_ms(500);
+          gpio_put(15, 0);
+          sleep_ms(500);
+      }
+      ```
+
+      The lines inside `while (true)` run from top to bottom, and then start again at the top.
+
+      Without the second `sleep_ms`, the pin would go high again at once after it went low, and the LED would seem never to go off.
+    challenges:
+      - id: even-blink
+        task: |
+          Blink the LED on GP15: **on for 200 ms, off for 200 ms**, for ever.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  // Blink.
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                while (true) {
+                    gpio_put(15, 1);
+                    sleep_ms(200);
+                    gpio_put(15, 0);
+                    sleep_ms(200);
+                }
+            }
+        hints:
+          - Inside the loop you need four lines. On, wait, off, wait.
+          - "gpio_put(15, 1); sleep_ms(200); gpio_put(15, 0); sleep_ms(200);"
+        check:
+          - pattern: [red 200, off 200]
+            times: 3
+      - id: wire-and-blink
+        task: |
+          Now do both halves. Wire a red LED with its resistor to **GP15** and GND, and blink it: **on for 100 ms, off for 400 ms**.
+        bench: []
+        code: |
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+          code: |
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                while (true) {
+                    gpio_put(15, 1);
+                    sleep_ms(100);
+                    gpio_put(15, 0);
+                    sleep_ms(400);
+                }
+            }
+        hints:
+          - It is the circuit of module 1, with GP15 in the place of 3V3.
+          - "Resistor in e25 and e29, LED in d29 and d30, wire GP15 to a25 and a30 to GND."
+          - "In the loop: on, sleep_ms(100), off, sleep_ms(400)."
+        check:
+          - pattern: [red 100, off 400]
+            times: 3
+  - id: serial-console
+    title: The serial console
+    lesson: |
+      A microcontroller has no screen. To tell you what it is doing, it sends text along a wire, one byte after another. This is the **serial** line, and the **Serial console** on this page shows what arrives.
+
+      ```c
+      #include <stdio.h>
+      #include "pico/stdlib.h"
+
+      int main(void) {
+          stdio_init_all();
+          printf("Hello\n");
+          while (true) {
+          }
+      }
+      ```
+
+      - `#include <stdio.h>` brings in `printf`.
+      - `stdio_init_all()` switches the serial line on. Call it once, at the start.
+      - `printf("Hello\n")` sends the text between the quotes. `\n` ends the line.
+    challenges:
+      - id: say-hello
+        task: |
+          Print the line `Hello, bench` once.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              // Print the line here.
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                printf("Hello, bench\n");
+                while (true) {
+                }
+            }
+        hints:
+          - Use printf, with the text between double quotes.
+          - 'printf("Hello, bench\n");'
+        check:
+          - prints: Hello, bench
+          - quiet: 200
+  - id: reset
+    title: Flash, reset and a main that never ends
+    lesson: |
+      The program is kept in **flash** memory, which holds its contents without power. When the Pico is powered or **reset**, the program in flash starts again from the top of `main`.
+
+      On a computer a program ends and the operating system carries on. Here there may be no operating system to return to. So firmware almost always ends in a loop that never stops.
+
+      This gives a common shape:
+
+      ```c
+      int main(void) {
+          // set up: runs once after each reset
+          while (true) {
+              // the work: runs again and again
+          }
+      }
+      ```
+
+      Try the **Reset** button while a program runs, and watch what is printed again.
+    challenges:
+      - id: once-and-for-ever
+        task: |
+          This program prints `ready` again and again. Change it so that `ready` is printed **once** after a reset, while the LED keeps blinking: 200 ms on, 200 ms off.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  printf("ready\n");
+                  gpio_put(15, 1);
+                  sleep_ms(200);
+                  gpio_put(15, 0);
+                  sleep_ms(200);
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                printf("ready\n");
+
+                while (true) {
+                    gpio_put(15, 1);
+                    sleep_ms(200);
+                    gpio_put(15, 0);
+                    sleep_ms(200);
+                }
+            }
+        hints:
+          - What should happen once belongs before the loop.
+          - Move the printf line above while (true).
+        check:
+          - pattern: [red 200, off 200]
+            times: 3
+          - prints: ready
+          - quiet: 10

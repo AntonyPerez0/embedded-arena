@@ -14,10 +14,24 @@ export type State = {
   };
   /** The free workbench: what is on it, and the program in its editor. */
   bench: { board: Board; code: string; language: Language };
+  /** The learner's work on the course's challenges, by "step/challenge". A challenge that was never touched has none. */
+  learn: Record<string, Work>;
 };
+/** `board` and `code` are as the learner left them. `hints` counts those that were revealed. */
+export type Work = { board?: Board; code?: string; done: boolean; hints: number };
 
 const KEY = "embedded-arena-v1";
-const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" } });
+const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {} });
+
+function readWork(saved: unknown): Work {
+  const { board, code, done, hints } = (saved ?? {}) as Partial<Record<keyof Work, unknown>>;
+  return {
+    ...(board !== undefined && { board: readBoard(board) }),
+    ...(typeof code === "string" && { code }),
+    done: done === true,
+    hints: Number.isInteger(hints) ? Math.max(0, hints as number) : 0,
+  };
+}
 
 function load(): State {
   try {
@@ -25,7 +39,8 @@ function load(): State {
     const base = fresh();
     const { board, code, language } = saved.bench ?? {};
     const bench = { board: readBoard(board), code: typeof code === "string" ? code : base.bench.code, language: language === "cpp" ? language : base.bench.language };
-    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench };
+    const learn = Object.fromEntries(Object.entries(saved.learn ?? {}).map(([key, work]) => [key, readWork(work)]));
+    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench, learn };
   } catch {
     return fresh();
   }
@@ -61,4 +76,11 @@ export function patchSettings(patch: Partial<State["settings"]>) {
 
 export function patchBench(patch: Partial<State["bench"]>) {
   update((s) => ({ ...s, bench: { ...s.bench, ...patch } }));
+}
+
+const UNTOUCHED: Work = { done: false, hints: 0 };
+export const workOn = (s: State, key: string): Work => s.learn[key] ?? UNTOUCHED;
+
+export function patchWork(key: string, patch: Partial<Work>) {
+  update((s) => ({ ...s, learn: { ...s.learn, [key]: { ...workOn(s, key), ...patch } } }));
 }

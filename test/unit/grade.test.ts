@@ -1,0 +1,336 @@
+import { describe, expect, test } from "vitest";
+import type { Board } from "../../src/circuit/board.ts";
+import { layout } from "../../src/content/layout.ts";
+import type { Check } from "../../src/content/schema.ts";
+import { Simulation, type Damage, type Readings } from "../../src/emulator/simulation.ts";
+import { fits, grade, LIT_AMPS, type Rig } from "../../src/grader/grade.ts";
+
+const WIRED = ["resistor 330 e25 e29", "led red d29 d30", "wire red 3V3 a25", "wire black GND a30"];
+const real = (lines: string[], checks: Check[]) => {
+  const board = layout(lines);
+  return grade(checks, board, new Simulation(board));
+};
+const reason = (result: ReturnType<typeof grade>) => (result.passed ? "passed" : result.reason);
+
+/** A rig that does what a test says, millisecond by millisecond. `now` is the time since the start, from 1 in the first step. */
+type Script = {
+  amps?: (id: string, now: number) => number;
+  volts?: (point: string, now: number) => number | undefined;
+  serial?: (now: number) => string;
+  faults?: (now: number) => string[];
+  damage?: (now: number) => Damage | undefined;
+  meter?: (now: number) => Readings["meter"];
+};
+
+function fake(script: Script) {
+  let now = 0;
+  const done: string[] = [];
+  const rig: Rig = {
+    onSerial: () => {},
+    onDamage: () => {},
+    step: () => {
+      now++;
+      for (const char of script.serial?.(now) ?? "") rig.onSerial(char.charCodeAt(0));
+      const damage = script.damage?.(now);
+      if (damage) rig.onDamage(damage);
+    },
+    press: (id, down) => void done.push(`${now}: ${down ? "press" : "release"} ${id}`),
+    send: (text) => void done.push(`${now}: send ${text}`),
+    amps: (id) => script.amps?.(id, now) ?? 0,
+    volts: (point) => script.volts?.(point, now),
+    readings: () => ({ leds: {}, values: {}, supply: null, faults: script.faults?.(now) ?? [], meter: script.meter?.(now) ?? null }),
+  };
+  return { rig, done, time: () => now };
+}
+
+const FOUR = ["led red d29 d30", "led yellow d32 d33", "led green d35 d36"];
+const judge = (checks: Check[], script: Script, lines = FOUR) => grade(checks, layout(lines), fake(script).rig);
+const why = (checks: Check[], script: Script, lines = FOUR) => reason(judge(checks, script, lines));
+const ID: Record<string, string> = { led1: "red", led2: "yellow", led3: "green" };
+
+/** LEDs that show a sequence of states, each for some ms, again and again. */
+function shows(...states: [lit: string, ms: number][]): Script["amps"] {
+  const period = states.reduce((sum, [, ms]) => sum + ms, 0);
+  return (id, now) => {
+    let at = (now - 1) % period;
+    const [lit] = states.find(([, ms]) => (at -= ms) < 0)!;
+    return lit.split("+").includes(ID[id]) ? 0.004 : 0;
+  };
+}
+
+describe("lit and dark", () => {
+  const amps = (a: number) => ({ amps: () => a });
+
+  test("half a milliamp is where an LED starts to count as lit", () => {
+    expect(why([{ lit: "red" }], amps(0.00051))).toBe("passed");
+    expect(why([{ dark: "red" }], amps(0.00049))).toBe("passed");
+  });
+
+  test("an LED counts as lit only above the threshold", () => {
+    expect(why([{ lit: "red" }], amps(LIT_AMPS * 1.01))).toBe("passed");
+    expect(why([{ lit: "red" }], amps(LIT_AMPS))).toContain("red LED");
+    expect(why([{ dark: "red" }], amps(LIT_AMPS))).toBe("passed");
+    expect(why([{ dark: "red" }], amps(LIT_AMPS * 1.01))).toBe("The red LED lit up, and it should be dark here.");
+  });
+
+  test("they are watched for as long as they are asked to be, a millisecond if not said", () => {
+    const run = (check: Check) => {
+      const rig = fake(amps(check && "lit" in check ? 0.004 : 0));
+      grade([check], layout(FOUR), rig.rig);
+      return rig.time();
+    };
+    expect(run({ lit: "red" })).toBe(1);
+    expect(run({ lit: "red", for: 7 })).toBe(7);
+    expect(run({ dark: "red" })).toBe(1);
+    expect(run({ dark: "red", for: 7 })).toBe(7);
+    expect(why([{ lit: "red", for: 5 }], { amps: (_, now) => (now < 5 ? 0.004 : 0) })).toBe("The red LED went dark, and it should stay lit.");
+    expect(why([{ dark: "red", for: 5 }], { amps: (_, now) => (now === 5 ? 0.004 : 0) })).toContain("should be dark here");
+  });
+
+  test("a current has a range, with its ends in it", () => {
+    const at = (a: number) => why([{ lit: "red", mA: [3, 6] }], amps(a / 1000));
+    expect(at(3)).toBe("passed");
+    expect(at(6)).toBe("passed");
+    expect(at(2.999)).toContain("Use a smaller resistor.");
+    expect(at(5.999)).toBe("passed");
+    expect(at(6.001)).toContain("Use a larger resistor.");
+    expect(at(2.9)).toBe("The red LED carries 2.9 mA. It should carry 3 to 6 mA. Use a smaller resistor.");
+    expect(at(6.1)).toBe("The red LED carries 6.1 mA. It should carry 3 to 6 mA. Use a larger resistor.");
+  });
+
+  test("a missing LED, button or wire is said in words", () => {
+    expect(why([{ lit: "blue" }], {})).toBe("There is no blue LED on the bench. Add one.");
+    expect(why([{ press: "button" }], {})).toBe("There is no button on the bench. Add one.");
+  });
+});
+
+describe("why an LED is dark, on the real circuit", () => {
+  test("a wired LED passes, and one the wrong way round is told so", () => {
+    expect(real(WIRED, [{ wait: 20 }, { lit: "red", mA: [3, 6] }])).toEqual({ passed: true, reason: "" });
+    expect(reason(real(["resistor 330 e25 e29", "led red d30 d29", "wire red 3V3 a25", "wire black GND a30"], [{ wait: 20 }, { lit: "red" }]))).toContain("is in backwards");
+  });
+
+  test("an open row is named with its leg and hole", () => {
+    expect(reason(real(WIRED.slice(0, 3), [{ lit: "red" }]))).toBe("Nothing else is connected to the short leg of the red LED, in hole d30. That row needs a wire or another part.");
+    expect(reason(real(["led red d29 d30", "wire black GND a30"], [{ lit: "red" }]))).toContain("the long leg of the red LED, in hole d29");
+    // A probe in the row counts as something there, and a wire that lies loose does not.
+    expect(reason(real([...WIRED.slice(0, 3), "meter volts a30 GND"], [{ lit: "red" }]))).toContain("No current flows");
+  });
+
+  test("an LED on the mat and a destroyed one are told so", () => {
+    const board: Board = layout([]);
+    board.parts.push({ id: "led1", kind: "led", color: "red", at: { x: 0, z: 40, turn: 0 } });
+    expect(reason(grade([{ lit: "red" }], board, new Simulation(board)))).toBe("The red LED is lying on the mat. Put its legs into two holes.");
+    board.parts[1] = { ...board.parts[1], at: ["d29", "d30"], broken: "It burnt." };
+    expect(reason(grade([{ lit: "red" }], board, new Simulation(board)))).toBe("It burnt.");
+  });
+
+  test("an LED is backwards when its short leg was more than half a volt above its long leg at any time", () => {
+    const check: Check[] = [{ wait: 3 }, { lit: "red" }];
+    const script = (over: number): Script => ({ volts: (point, now) => (point === "led1.1" && now === 2 ? over : undefined) });
+    expect(why(check, script(0.51))).toContain("backwards");
+    expect(why(check, script(0.5))).not.toContain("backwards");
+    expect(why(check, { volts: (point) => (point === "led1.0" ? 3 : 0) })).not.toContain("backwards");
+  });
+
+  test("an LED with no resistor, and a short, stop the check with what happened", () => {
+    expect(reason(real(["led red d29 d30", "wire red 3V3 a29", "wire black GND a30"], [{ wait: 3000 }, { lit: "red" }]))).toContain("carries 188 mA");
+    expect(reason(real(["wire red 3V3 GND"], [{ wait: 100 }, { quiet: 1 }]))).toContain("3V3 is shorted to ground");
+  });
+
+  test("damage ends the check at once, and a fault within a fiftieth of a second", () => {
+    const hurt = fake({ damage: (now) => (now === 7 ? { id: "led1", why: "Gone." } : undefined) });
+    expect(grade([{ wait: 100 }], layout([]), hurt.rig)).toEqual({ passed: false, reason: "Gone." });
+    expect(hurt.time()).toBe(7);
+    const short = fake({ faults: (now) => (now >= 3 ? ["A short."] : []) });
+    expect(grade([{ wait: 100 }], layout([]), short.rig)).toEqual({ passed: false, reason: "A short." });
+    expect(short.time()).toBe(20);
+    // A check that does not step long enough still looks at its end.
+    expect(why([{ wait: 3 }], { faults: () => ["A short."] })).toBe("A short.");
+  });
+
+  test("actions happen in order, and a mistake in the grader is not the learner's", () => {
+    const rig = fake({});
+    expect(grade([{ wait: 2 }, { press: "button" }, { wait: 3 }, { release: "button" }, { send: "ab" }], layout(["button e40"]), rig.rig)).toEqual({ passed: true, reason: "" });
+    expect(rig.done).toEqual(["2: press button1", "5: release button1", "5: send ab"]);
+    const bad = fake({ amps: () => { throw new TypeError("oops"); } });
+    expect(() => grade([{ lit: "red" }], layout(FOUR), bad.rig)).toThrow("oops");
+  });
+});
+
+describe("patterns", () => {
+  const check = (pattern: string[], times = 2): Check[] => [{ pattern, times }];
+  const blink = check(["red 100", "off 100"]);
+
+  test("a time is right within a tenth, and within 10 ms for short ones", () => {
+    expect([fits(110, 100), fits(90, 100), fits(111, 100), fits(89, 100)]).toEqual([true, true, false, false]);
+    expect([fits(60, 50), fits(61, 50), fits(40, 50), fits(39, 50)]).toEqual([true, false, true, false]);
+    expect([fits(440, 400), fits(441, 400)]).toEqual([true, false]);
+  });
+
+  test("a right blink passes, wherever in it the check started", () => {
+    expect(why(blink, { amps: shows(["red", 100], ["", 100]) })).toBe("passed");
+    expect(why(blink, { amps: shows(["", 100], ["red", 100]) })).toBe("passed");
+    expect(why(check(["red 100", "off 100", "red 300", "off 100"]), { amps: shows(["red", 100], ["", 100], ["red", 300], ["", 100]) })).toBe("passed");
+  });
+
+  test("the watching lasts two rounds longer than it must", () => {
+    const rig = fake({ amps: shows(["red", 100], ["", 100]) });
+    grade(blink, layout(FOUR), rig.rig);
+    expect(rig.time()).toBe(800);
+  });
+
+  test("a wrong time, a wrong order and a pattern that stops are each said", () => {
+    expect(why(blink, { amps: shows(["red", 200], ["", 100]) })).toBe("The check saw the red LED lit for 200 ms. It should be 100 ms.");
+    expect(why(blink, { amps: shows(["red", 100], ["", 150]) })).toBe("The check saw everything dark for 150 ms. It should be 100 ms.");
+    const lights = check(["red 100", "yellow 100", "green 100"]);
+    expect(why(lights, { amps: shows(["red", 100], ["green", 100], ["yellow", 100]) })).toBe("The check expected the yellow LED lit next, and saw the green LED lit.");
+    expect(why(check(["red+yellow 100", "off 100"]), { amps: shows(["red+yellow", 100], ["", 100]) })).toBe("passed");
+    expect(why(check(["red+yellow 100", "off 100"]), { amps: shows(["red+yellow", 200], ["", 100]) })).toContain("the red and yellow LEDs lit");
+    expect(why(blink, { amps: (id, now) => (now < 350 ? shows(["red", 100], ["", 100])!(id, now) : 0) })).toContain("stopped before");
+    expect(why(blink, { amps: (_, now) => (now < 100 ? 0.004 : 0) })).toContain("never saw the red LED lit");
+  });
+
+  test("lights that never change, or never light, are explained", () => {
+    expect(why(blink, { amps: () => 0.004 })).toContain("Nothing changed: the red LED lit the whole time.");
+    expect(why(blink, {})).toContain("red LED");
+    expect(why(check(["red 100", "yellow 100"]), { amps: shows(["red", 100], ["", 100]) })).toContain("yellow LED");
+    expect(why(check(["blue 100", "off 100"]), {})).toBe("There is no blue LED on the bench. Add one.");
+  });
+
+  test("as many whole states as the rounds need are enough", () => {
+    // Watched for 800 ms: a cut-off dark time, four whole states, and a state that the end cuts off.
+    const amps: Script["amps"] = (_, now) => (now > 450 || (now > 50 && (now - 51) % 200 < 100) ? 0.004 : 0);
+    expect(why(blink, { amps })).toBe("passed");
+  });
+
+  test("a current at the threshold is dark in a pattern and in a count", () => {
+    const at: Script["amps"] = (_, now) => ((now - 1) % 200 < 100 ? 0.004 : LIT_AMPS);
+    expect(why(blink, { amps: at })).toBe("passed");
+    expect(why([{ flashes: "red", times: 1, ms: 10 }], { amps: () => LIT_AMPS })).toContain("red LED");
+    expect(why([{ flashes: "red", times: 1, ms: 10 }], { amps: (_, now) => (now === 1 || now === 11 ? 0.004 : 0) })).toBe("passed");
+  });
+
+  test("what lasts for less than 3 ms is the moment between two states", () => {
+    const lights = check(["red 100", "yellow 100"]);
+    expect(why(lights, { amps: shows(["red", 100], ["", 2], ["yellow", 100], ["", 2]) })).toBe("passed");
+    expect(why(lights, { amps: shows(["red", 100], ["", 3], ["yellow", 100]) })).toContain("saw everything dark");
+    // A flicker inside a state does not cut it in two.
+    expect(why(blink, { amps: shows(["red", 50], ["", 2], ["red", 48], ["", 100]) })).toBe("passed");
+  });
+});
+
+describe("flashes", () => {
+  const check: Check[] = [{ flashes: "red", times: 3, ms: 1000 }];
+  const flashes = (n: number): Script => ({ amps: (_, now) => (now <= n * 200 && (now - 1) % 200 < 100 ? 0.004 : 0) });
+
+  test("each time the LED comes on counts once, for as long as the check watches", () => {
+    expect(why(check, flashes(3))).toBe("passed");
+    expect(why(check, flashes(2))).toBe("The red LED flashed 2 times in 1000 ms. It should flash 3 times.");
+    expect(why(check, flashes(1))).toContain("flashed once");
+    expect(why([{ flashes: "red", times: 1, ms: 10 }], flashes(2))).toBe("passed");
+    expect(why([{ flashes: "red", times: 1, ms: 201 }], flashes(2))).toContain("It should flash once.");
+    expect(why(check, {})).toContain("Nothing else is connected");
+    expect(why([{ flashes: "blue", times: 1, ms: 1 }], {})).toContain("no blue LED");
+  });
+});
+
+describe("the console", () => {
+  const says = (text: string, at = 1): Script => ({ serial: (now) => (now === at ? text : "") });
+
+  test("an empty line is a line, and is answered at once", () => {
+    const rig = fake(says("\n"));
+    expect(grade([{ prints: "a" }], layout([]), rig.rig).reason).toBe('The program printed "". The check expected "a".');
+    expect(rig.time()).toBe(1);
+  });
+
+  test("lines are expected in order, and a star stands for any end", () => {
+    expect(why([{ prints: "at 10*" }], says("at 12\n"))).toContain('printed "at 12"');
+    expect(why([{ prints: "a" }, { prints: "b" }], says("a\r\nb\r\n"))).toBe("passed");
+    expect(why([{ prints: "b" }], says("a\r\n"))).toBe('The program printed "a". The check expected "b".');
+    expect(why([{ prints: "at 10*" }], says("at 10004040\n"))).toBe("passed");
+    expect(why([{ prints: "at 10*" }], says("at 2000\n"))).toContain('expected "at 10*"');
+    expect(why([{ prints: "at" }], says("at 2000\n"))).toContain("printed");
+  });
+
+  test("a line has a second and a half to arrive", () => {
+    expect(why([{ prints: "a" }], says("a\n", 1500))).toBe("passed");
+    expect(why([{ prints: "a" }], says("a\n", 1501))).toBe('The program printed nothing more. The check expected the line "a".');
+    expect(why([{ prints: "a" }], says("a"))).toBe('The program printed "a" without ending the line. Put \\n at the end. The check expected "a".');
+  });
+
+  test("quiet means that nothing more is printed, not even part of a line", () => {
+    expect(why([{ prints: "a" }, { quiet: 10 }], says("a\n"))).toBe("passed");
+    expect(why([{ quiet: 10 }], says("b\r\nc\n", 10))).toBe('The program printed more than it should: "b".');
+    expect(why([{ quiet: 10 }], says("b", 10))).toContain('"b"');
+    expect(why([{ quiet: 10 }], says("b", 11))).toBe("passed");
+  });
+});
+
+describe("the meter", () => {
+  const lines = ["resistor 330 e25 e29", "led red d29 d30"];
+  const probed = (mode = "volts", red = "a25", black = "a29") => [...lines, `meter ${mode} ${red} ${black}`];
+  const volts: Script["volts"] = (point) => ({ a25: 3.3, a29: 1.8, a30: 0, "r1.0": 3.3, "r1.1": 1.8 })[point];
+  const meter = (text: string, unit = "V") => () => ({ text, unit, beeps: false });
+  const check = (mode: "volts" | "amps" = "volts", reads: [number, number] = [1.2, 1.8], across: "resistor" | "led" = "resistor"): Check[] => [{ meter: mode, across, reads }];
+
+  test("a reading in range, with the probes on both sides, passes", () => {
+    expect(why(check(), { volts, meter: meter("1.500") }, probed())).toBe("passed");
+    expect(why(check(), { volts, meter: meter("1.200") }, probed())).toBe("passed");
+    expect(why(check(), { volts, meter: meter("1.800") }, probed())).toBe("passed");
+    expect(why(check("volts", [0.5, 0.6]), { volts, meter: meter("550.0", "mV") }, probed())).toBe("passed");
+  });
+
+  test("on the real circuit the meter settles first", () => {
+    const board = [...WIRED, "meter volts a25 a29"];
+    expect(real(board, check())).toEqual({ passed: true, reason: "" });
+    expect(real([...WIRED.slice(0, 3), "meter amps a30 GND"], [{ meter: "amps", across: "led", reads: [0.003, 0.006] }, { lit: "red" }])).toEqual({ passed: true, reason: "" });
+  });
+
+  test("every mistake has its own words", () => {
+    expect(why(check(), {}, lines)).toBe("Turn the meter's dial to volts.");
+    const open = layout(lines);
+    open.meter = "volts";
+    expect(reason(grade(check(), open, fake({}).rig))).toBe("Touch the circuit with both of the meter's probes.");
+    open.leads = { "meter.red": "a25" };
+    expect(reason(grade(check(), open, fake({}).rig))).toContain("both");
+    open.leads = { "meter.black": "a25" };
+    expect(reason(grade(check(), open, fake({}).rig))).toContain("both");
+    expect(why(check("volts", [1, 2], "led"), { volts }, ["resistor 330 e25 e29", "meter volts a25 a29"])).toBe("There is no led on the bench.");
+    expect(why(check(), { volts }, probed())).toBe("The meter shows nothing yet.");
+    expect(why(check(), { volts, meter: meter("-1.500") }, probed())).toContain("Swap them.");
+    expect(why(check(), { volts, meter: meter("1.199") }, probed())).toContain("The meter reads 1.199 V,");
+    expect(why(check(), { volts, meter: meter("1.801") }, probed())).toContain("not what this circuit gives");
+    expect(why(check(), { volts, meter: meter("OL") }, probed())).toContain("The meter reads OL V");
+  });
+
+  test("the meter has 600 ms to show its number", () => {
+    const only = (ms: number) => why(check(), { volts, meter: (now) => (now === ms ? { text: "1.500", unit: "V", beeps: false } : null) }, probed());
+    expect(only(600)).toBe("passed");
+    expect(only(599)).toBe("The meter shows nothing yet.");
+  });
+
+  test("zero is not a wrong way round", () => {
+    expect(why(check("volts", [-1, 1]), { volts, meter: meter("0.000") }, probed())).toBe("passed");
+  });
+
+  test("volts are only across a part when each probe is on one side of it, within 0.05 V", () => {
+    const at = (red: number, black: number) => why(check(), { volts: (p) => ({ a25: red, a29: black, "r1.0": 3, "r1.1": 1.5 })[p], meter: meter("1.500") }, probed());
+    expect(at(3, 1.5)).toBe("passed");
+    expect(at(1.5, 3)).toBe("passed");
+    expect(at(3.049, 1.451)).toBe("passed");
+    expect(at(3.06, 1.5)).toBe("The probes are not across the resistor. Put one on each side of it.");
+    expect(at(3, 1.44)).toContain("not across");
+    expect(why(check(), { volts: (p) => ({ a25: 0.05, a29: 1.5, "r1.0": 0, "r1.1": 1.5 })[p], meter: meter("1.500") }, probed())).toBe("passed");
+  });
+
+  test("metal that nothing is connected to is at 0 V", () => {
+    const floating = why(check(), { volts: (p) => ({ a25: 1.5, a29: 0, "r1.0": 1.5 })[p], meter: meter("1.500") }, probed());
+    expect(floating).toBe("passed");
+  });
+
+  test("amps are read in milliamps as amps, whatever the probes' voltages", () => {
+    expect(why(check("amps", [0.003, 0.006], "led"), { meter: meter("4.500", "mA") }, probed("amps"))).toBe("passed");
+    expect(why(check("amps", [0.003, 0.006], "led"), { meter: meter("4.500", "A") }, probed("amps"))).toContain("4.500 A");
+  });
+});

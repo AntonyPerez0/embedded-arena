@@ -1,0 +1,310 @@
+number: 3
+phase: 1
+title: C you need now
+summary: Variables, if, loops and functions, all of them moving pins.
+steps:
+  - id: variables
+    title: Variables
+    lesson: |
+      A **variable** is a named box in memory that holds a value.
+
+      ```c
+      int count = 1;
+      count = count + 1;   // count is now 2
+      ```
+
+      `int` says that the box holds a whole number. `=` puts the value on the right into the box on the left. `count++` is a short way to add 1.
+
+      `printf` can show a variable. `%d` in the text marks the place where the number goes:
+
+      ```c
+      printf("count %d\n", count);
+      ```
+
+      Give a number a name with `#define`, so that the code says what it means:
+
+      ```c
+      #define LED_PIN 15
+      ```
+
+      From here on the compiler reads `LED_PIN` as `15`.
+    challenges:
+      - id: count-up
+        task: |
+          Print `1`, `2`, `3` and so on, one number on each line, with **100 ms** between them. Use a variable.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+
+              while (true) {
+                  printf("1\n");
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                int count = 1;
+
+                while (true) {
+                    printf("%d\n", count);
+                    count++;
+                    sleep_ms(100);
+                }
+            }
+        hints:
+          - Make the variable before the loop, so that it keeps its value from one round to the next.
+          - 'int count = 1; then in the loop printf("%d\n", count); and count++;'
+        check:
+          - prints: "1"
+          - prints: "2"
+          - prints: "3"
+          - prints: "4"
+  - id: if
+    title: Choosing with if
+    lesson: |
+      `if` runs code only when a condition is true. `else` runs when it is not.
+
+      ```c
+      if (count > 3) {
+          printf("big\n");
+      } else {
+          printf("small\n");
+      }
+      ```
+
+      Conditions are written with `<`, `>`, `<=`, `>=`, `==` (is equal to) and `!=` (is not equal to). One `=` puts a value in a variable, and two `==` compare. Mixing them up is a classic mistake.
+
+      `%` gives the remainder of a division. `count % 3` is 0 when `count` divides by 3.
+
+      You can chain choices with `else if`.
+    challenges:
+      - id: every-third
+        task: |
+          Count from 1 with 100 ms between lines. In place of every number that divides by 3, print `tick`: `1`, `2`, `tick`, `4`, `5`, `tick`, and so on.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          int main(void) {
+              stdio_init_all();
+              int count = 1;
+
+              while (true) {
+                  printf("%d\n", count);
+                  count++;
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            int main(void) {
+                stdio_init_all();
+                int count = 1;
+
+                while (true) {
+                    if (count % 3 == 0) {
+                        printf("tick\n");
+                    } else {
+                        printf("%d\n", count);
+                    }
+                    count++;
+                    sleep_ms(100);
+                }
+            }
+        hints:
+          - Ask whether the remainder after dividing by 3 is zero.
+          - 'if (count % 3 == 0) { printf("tick\n"); } else { printf("%d\n", count); }'
+        check:
+          - prints: "1"
+          - prints: "2"
+          - prints: tick
+          - prints: "4"
+          - prints: "5"
+          - prints: tick
+  - id: for-loops
+    title: Counting loops
+    lesson: |
+      A `for` loop runs its body a set number of times.
+
+      ```c
+      for (int i = 0; i < 3; i++) {
+          // runs with i = 0, 1 and 2
+      }
+      ```
+
+      The three parts are: what to do before the first round (`int i = 0`), the condition to go on (`i < 3`), and what to do after each round (`i++`).
+
+      Because `i` starts at 0 and the loop stops before 3, it runs exactly 3 times.
+    challenges:
+      - id: three-flashes
+        task: |
+          Flash the LED on GP15 **exactly 3 times** (200 ms on, 200 ms off), print `done`, and then leave the LED dark.
+        bench:
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #define LED_PIN 15
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(LED_PIN);
+              gpio_set_dir(LED_PIN, GPIO_OUT);
+
+              gpio_put(LED_PIN, 1);
+              sleep_ms(200);
+              gpio_put(LED_PIN, 0);
+              printf("done\n");
+
+              while (true) {
+              }
+          }
+        solution:
+          bench:
+            - resistor 330 e25 e29
+            - led red d29 d30
+            - wire yellow GP15 a25
+            - wire black GND a30
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #define LED_PIN 15
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(LED_PIN);
+                gpio_set_dir(LED_PIN, GPIO_OUT);
+
+                for (int i = 0; i < 3; i++) {
+                    gpio_put(LED_PIN, 1);
+                    sleep_ms(200);
+                    gpio_put(LED_PIN, 0);
+                    sleep_ms(200);
+                }
+                printf("done\n");
+
+                while (true) {
+                }
+            }
+        hints:
+          - Put one flash, on and off with both waits, inside a for loop that runs 3 times.
+          - "for (int i = 0; i < 3; i++) { ... }"
+        check:
+          - flashes: red
+            times: 3
+            ms: 1500
+          - prints: done
+          - dark: red
+            for: 500
+  - id: functions
+    title: Functions
+    lesson: |
+      A **function** is a named piece of code that you can use many times.
+
+      ```c
+      void flash(int pin, int count) {
+          for (int i = 0; i < count; i++) {
+              gpio_put(pin, 1);
+              sleep_ms(200);
+              gpio_put(pin, 0);
+              sleep_ms(200);
+          }
+      }
+      ```
+
+      `flash` is its name. `pin` and `count` are its **parameters**, the values you hand to it. `void` says that it gives nothing back. A function that gives back a number starts with `int` and uses `return`.
+
+      Write it above `main`, then call it: `flash(10, 2);`.
+
+      Loops can be inside functions, and functions can be called from loops.
+    challenges:
+      - id: flash-function
+        task: |
+          Red is on **GP10** and green on **GP12**. Write a function `flash(pin, count)` and use it to flash red **2 times**, then green **3 times**. Then leave both dark.
+        bench:
+          - wire orange GP10 a27
+          - resistor 330 e27 f27
+          - led red j27 top-21
+          - wire green GP12 a35
+          - resistor 330 e35 f35
+          - led green j35 top-28
+          - wire black GND top-1
+        code: |
+          #include "pico/stdlib.h"
+
+          // Write flash(int pin, int count) here.
+
+          int main(void) {
+              gpio_init(10);
+              gpio_set_dir(10, GPIO_OUT);
+              gpio_init(12);
+              gpio_set_dir(12, GPIO_OUT);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench:
+            - wire orange GP10 a27
+            - resistor 330 e27 f27
+            - led red j27 top-21
+            - wire green GP12 a35
+            - resistor 330 e35 f35
+            - led green j35 top-28
+            - wire black GND top-1
+          code: |
+            #include "pico/stdlib.h"
+
+            void flash(int pin, int count) {
+                for (int i = 0; i < count; i++) {
+                    gpio_put(pin, 1);
+                    sleep_ms(200);
+                    gpio_put(pin, 0);
+                    sleep_ms(200);
+                }
+            }
+
+            int main(void) {
+                gpio_init(10);
+                gpio_set_dir(10, GPIO_OUT);
+                gpio_init(12);
+                gpio_set_dir(12, GPIO_OUT);
+
+                flash(10, 2);
+                flash(12, 3);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The function is a for loop around one flash, using the pin it was given.
+          - "After the setup, call flash(10, 2); and then flash(12, 3); once each, before while (true)."
+        check:
+          - flashes: red
+            times: 2
+            ms: 700
+          - flashes: green
+            times: 3
+            ms: 1700
+          - dark: red
+            for: 500
+          - dark: green
+            for: 100

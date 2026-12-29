@@ -1,15 +1,15 @@
 // The bench's own thread: it compiles the learner's program and runs the simulation in step with real time.
-import { emptyBoard } from "../circuit/board.ts";
+import { emptyBoard, type Board } from "../circuit/board.ts";
 import { Simulation } from "../emulator/simulation.ts";
+import { grade } from "../grader/grade.ts";
 import type { LogicSettings } from "../instruments/logic.ts";
 import type { ScopeSettings } from "../instruments/scope.ts";
 import { buildFirmware, type Toolchain } from "../toolchain/build.ts";
 import { readMessages } from "../toolchain/messages.ts";
 import { describeCompiler, loadCompiler } from "./compiler.ts";
-import type { Event, Phase, Request } from "./protocol.ts";
+import type { Event, Language, Phase, Request } from "./protocol.ts";
 
 const post = (event: Event) => self.postMessage(event);
-const sim = new Simulation(emptyBoard());
 
 /** Real time between two reports to the page, in ms. */
 const FRAME = 1000 / 60;
@@ -23,8 +23,16 @@ let measured = { at: 0, nanos: 0 };
 let serial = "";
 let sent = "";
 const decoder = new TextDecoder();
-sim.onSerial = (byte) => void (serial += decoder.decode(Uint8Array.of(byte), { stream: true }));
-sim.onDamage = (damage) => post({ type: "damage", damage });
+
+/** The bench that the page shows and runs. */
+function bench(board: Board): Simulation {
+  const made = new Simulation(board);
+  made.onSerial = (byte) => void (serial += decoder.decode(Uint8Array.of(byte), { stream: true }));
+  made.onDamage = (damage) => post({ type: "damage", damage });
+  return made;
+}
+
+let sim = bench(emptyBoard());
 
 /** Real time between two pictures of an instrument, in ms. */
 const LOOK = 80;
@@ -93,10 +101,11 @@ let toolchain: Toolchain | undefined;
 /** Counts runs and stops, so that a build that was stopped does not start. */
 let latest = 0;
 
-async function run(code: string, language: string) {
-  const mine = ++latest;
-  sim.load(null);
-  wake();
+/**
+ * Compile a program, after fetching the compiler if this is the first time. Null when there is nothing to run: the program has
+ * a mistake, the compiler did not load, or the learner stopped in the meantime. The page is told which.
+ */
+async function compile(code: string, language: Language, mine: number): Promise<Uint8Array | null> {
   try {
     if (!toolchain) {
       phase("downloading");
@@ -104,32 +113,66 @@ async function run(code: string, language: string) {
       toolchain = opened;
       post({ type: "compiler", ...(await describeCompiler()) });
     }
-    if (mine !== latest) return;
+    if (mine !== latest) return null;
     phase("compiling");
     const file = `main.${language}`;
     const build = buildFirmware(toolchain, { [file]: code });
     const diagnostics = readMessages(build.messages, file);
     post({ type: "built", diagnostics });
-    if (!build.ok) {
-      if (diagnostics.length === 0) post({ type: "failed", text: build.messages || "The compiler stopped without a message." });
-      phase("stopped");
-      return;
-    }
-    sim.load(build.image);
-    phase("running");
-    wake();
+    if (build.ok) return build.image;
+    if (diagnostics.length === 0) post({ type: "failed", text: build.messages || "The compiler stopped without a message." });
+    phase("stopped");
   } catch (error) {
-    if (mine !== latest) return;
+    if (mine !== latest) return null;
     post({ type: "failed", text: `The compiler did not load. ${error instanceof Error ? error.message : String(error)} Check your connection, then press Run again.` });
     phase("stopped");
   }
+  return null;
+}
+
+async function run(code: string, language: Language) {
+  const mine = ++latest;
+  sim.load(null);
+  wake();
+  const image = await compile(code, language, mine);
+  if (!image) return;
+  sim.load(image);
+  phase("running");
+  wake();
+}
+
+async function check({ id, board, code, language, checks }: Extract<Request, { type: "check" }>) {
+  const mine = ++latest;
+  sim.load(null);
+  phase("stopped");
+  wake();
+  const image = code === undefined ? null : await compile(code, language, mine);
+  if (code !== undefined && !image) return;
+  phase("checking");
+  const judged = new Simulation(board);
+  judged.load(image);
+  try {
+    post({ type: "graded", id, result: grade(checks, board, judged) });
+  } catch (error) {
+    post({ type: "failed", text: `The emulated Pico stopped: ${error instanceof Error ? error.message : String(error)}` });
+  }
+  phase("stopped");
 }
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
   switch (data.type) {
     case "board":
-      sim.setBoard(data.board);
+      if (data.fresh) {
+        latest++;
+        sim = bench(data.board);
+        serial = sent = "";
+        shown.clear();
+        phase("stopped");
+      } else sim.setBoard(data.board);
       break;
+    case "check":
+      void check(data);
+      return;
     case "press":
       sim.press(data.id, data.down);
       break;
