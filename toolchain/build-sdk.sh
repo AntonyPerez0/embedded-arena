@@ -29,6 +29,15 @@ for d in re.findall(r"(?:-I|-isystem )(\S+)", c):  # one include folder instead 
             if t.read_bytes() != f.read_bytes(): clash.append(str(f))
             continue
         t.parent.mkdir(parents=True, exist_ok=True); shutil.copy(f, t)
+def relative(m):  # CMake writes this machine's absolute paths into the generated headers
+    t = out / "include" / m[2]
+    if not t.exists():
+        t.parent.mkdir(parents=True, exist_ok=True); shutil.copy(m[1] + m[2], t)
+    return f'#include "{m[2]}"'
+for f in list((out / "include").rglob("*.h")):
+    text = f.read_text(errors="surrogateescape")
+    fixed = re.sub(r'#include "(/[^"]*/include/)([^"]+)"', relative, text)
+    if fixed != text: f.write_text(fixed, errors="surrogateescape")
 if clash: print("kept the first of:", *clash, sep="\n  ")
 link = subprocess.run(["ninja", "-C", str(b), "-t", "commands", "fw.elf"], capture_output=True, text=True, check=True).stdout.splitlines()[-1]
 objs = [b / o for o in re.findall(r"\S+\.o\b", link) if not o.endswith("fw.dir/main.c.o")]
@@ -58,5 +67,6 @@ cp -r "$cxx"/. "$out/include-c++/"; rm -rf "$out/include-c++/arm-none-eabi"; cp 
 libc=$(echo "$newlib" | grep -E '/(newlib|arm-none-eabi/include)$' | head -1); cp -r "$libc"/. "$out/include-c/"; rm -rf "$out/include-c/c++" "$out/include-c/newlib-nano"
 for h in "$CLANG_HEADERS"/*.h; do case $(basename "$h") in *intrin*|*cuda*|*opencl*|*hip*|*spirv*|arm_sve*|arm_sme*|arm_neon*|arm_mve*|arm_cde*|altivec*|riscv*|hvx*|hlsl*|openmp*|vec*|msa*|amx*|avx*) ;; *) cp "$h" "$out/include-clang/";; esac; done
 mkdir -p "$out/licenses"; cp "$PICO_SDK_PATH/LICENSE.TXT" "$out/licenses/pico-sdk.txt"; cp "$FREERTOS_KERNEL_PATH/LICENSE.md" "$out/licenses/FreeRTOS.md"
+if grep -rIl "$PICO_SDK_PATH\|$FREERTOS_KERNEL_PATH\|$work" "$out"; then echo "these files name paths of this machine" >&2; exit 1; fi
 tar --sort=name --mtime=@0 --owner=0 --group=0 -C "$out" -cf - . | gzip -9n > "$here/../vendor/toolchain/sdk.tar.gz"
 du -sh "$out"/* ; ls -la "$here/../vendor/toolchain/"

@@ -6,10 +6,10 @@ Vite, React 19 and TypeScript in strict mode. three.js for the Bench, used direc
 
 | Path | What it does |
 |---|---|
-| `vendor/toolchain/llvm.wasm.gz` | Clang, LLD, objdump, objcopy, nm, size, readelf, symbolizer and dwarfdump 22, with the ARM backend, as one WebAssembly program. Made by `toolchain/build-llvm.sh`, which takes hours: do not rebuild it. |
+| `vendor/toolchain/llvm.wasm.gz` | Clang, LLD, objdump, nm, size, readelf, symbolizer and dwarfdump 22, with the ARM backend, as one WebAssembly program. Made by `toolchain/build-llvm.sh`, which takes hours: do not rebuild it. |
 | `vendor/toolchain/sdk.tar.gz` | pico-sdk 2.2.0, FreeRTOS, newlib, libstdc++ and Clang's headers, made by `toolchain/build-sdk.sh`. `#include "FreeRTOS.h"`, `"hardware/pwm.h"` and so on just work, and everything is always linked. |
-| `src/toolchain/build.ts` | `buildFirmware(toolchain, sources)` gives an ELF file with debug information and a flash image. `runTool` runs any of the tools above. No DOM, so it works in a worker, in Node and in tests. |
-| `src/emulator/pico.ts` | `Pico` runs an image on its own simulated clock. It wraps `rp2040js` and works around two of its bugs. `pico.mcu` is the whole chip: `gpio`, `uart`, `i2c`, `spi`, `adc`, `pwm`, `core`. |
+| `src/toolchain/build.ts` | `buildFirmware(toolchain, sources)` gives an ELF file with debug information and a flash image. `runTool` runs any of the tools above, such as `llvm-objdump -dl` or `llvm-dwarfdump --debug-line` for the debugger. A build takes under a second for C. No DOM, so it works in a worker, in Node and in tests. |
+| `src/emulator/pico.ts` | `Pico` runs an image on its own simulated clock. It wraps `rp2040js` and works around one of its bugs. `pico.mcu` is the whole chip: `gpio`, `uart`, `i2c`, `spi`, `adc`, `pwm`, `core`. |
 | `public/toolchain/` | Not in git. `scripts/copy-toolchain.mjs` fills it for the site at install. |
 | `public/bench/` | The studio light (HDR) and wood textures, CC0 from Poly Haven. |
 | `src/App.tsx` | The routes and the shell. `src/state/store.ts` is the saved progress. |

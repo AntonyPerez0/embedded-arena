@@ -55,7 +55,7 @@ runner = "local"
 # Plants small bugs on the lines a change touches. The change is red if the tests miss one. Files in a language it does not know are left out.
 [mutation]
 test = "npm run test:unit"
-files = ["src/circuit/**", "src/physics/**", "src/grader/**", "src/content/**", "src/state/**", "src/toolchain/tar.ts"]
+files = ["src/circuit/**", "src/physics/**", "src/grader/**", "src/content/**", "src/state/**", "src/toolchain/tar.ts", "src/toolchain/elf.ts"]
 max_mutants = 12              # for each change that lands
 timeout = 120
 

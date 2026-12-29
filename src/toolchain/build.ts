@@ -1,7 +1,11 @@
 // Compiles C and C++ to a real Cortex-M0+ firmware image with Clang and LLD 22, which run here as WebAssembly.
 // It needs nothing from the DOM, so the same code runs in a web worker, in Node and in the tests.
 import { ConsoleStdout, Directory, File, OpenFile, PreopenDirectory, WASI, type Inode } from "@bjorn3/browser_wasi_shim";
+import { flashImage } from "./elf.ts";
 import { readTar } from "./tar.ts";
+
+/** Where the Pico's flash starts. */
+export const FLASH = 0x10000000;
 
 export type Toolchain = {
   llvm: WebAssembly.Module;
@@ -43,7 +47,7 @@ export function openToolchain(llvm: WebAssembly.Module, sdkTar: Uint8Array): Too
 }
 
 /**
- * Run one LLVM tool in a folder that holds `input`: clang, ld.lld, objcopy, objdump, size, nm, readelf, symbolizer or dwarfdump.
+ * Run one LLVM tool in a folder that holds `input`: clang, ld.lld, llvm-objdump, llvm-size, llvm-nm, llvm-readelf, llvm-symbolizer or llvm-dwarfdump.
  * The SDK is at /sdk. `files` in the result is that folder afterwards.
  */
 export function runTool(tc: Toolchain, args: string[], input: Map<string, Uint8Array>): ToolRun {
@@ -60,11 +64,7 @@ export function runTool(tc: Toolchain, args: string[], input: Map<string, Uint8A
     [new OpenFile(new File([])), sink("stdout"), sink("stderr"), new PreopenDirectory("/", folder)],
     { debug: false },
   );
-  const stubs = Object.fromEntries(
-    // Clang links thread and process functions that it never calls here.
-    WebAssembly.Module.imports(tc.llvm).filter((i) => i.module === "env").map((i) => [i.name, () => 0]),
-  );
-  const instance = new WebAssembly.Instance(tc.llvm, { wasi_snapshot_preview1: wasi.wasiImport, env: stubs });
+  const instance = new WebAssembly.Instance(tc.llvm, { wasi_snapshot_preview1: wasi.wasiImport });
   let code: number;
   try {
     code = wasi.start(instance as Parameters<WASI["start"]>[0]);
@@ -113,8 +113,5 @@ export function buildFirmware(tc: Toolchain, sources: Record<string, string>): B
   messages += link.stderr;
   const elf = link.files.get("firmware.elf");
   if (link.code !== 0 || !elf) return failed(messages);
-  const copy = runTool(tc, ["llvm-objcopy", "-O", "binary", "firmware.elf", "firmware.bin"], new Map([["firmware.elf", elf]]));
-  const image = copy.files.get("firmware.bin");
-  if (copy.code !== 0 || !image) return failed(messages + copy.stderr);
-  return { ok: true, messages, elf, image };
+  return { ok: true, messages, elf, image: flashImage(elf, FLASH) };
 }

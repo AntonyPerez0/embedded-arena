@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Builds vendor/toolchain/llvm.wasm.gz: Clang, LLD and the LLVM binary tools 22 with the ARM backend, as one WASI program.
 # It takes one to three hours on 4 cores and about 15 GB of disk. The result is in git, so this is only for updating it.
+# This script was put together from the commands that made the file in git. It has not been run from start to end.
 # Needs: clang-20, lld-20, llvm-20, cmake, ninja, binaryen, node, and `npm pack @yowasp/clang@22.0.0-git20695-13` for its WASI sysroot.
 #   toolchain/build-llvm.sh <empty work folder>
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); work=$(mkdir -p "$1" && cd "$1" && pwd); cd "$work"
 git init -q llvm-src && git -C llvm-src fetch -q --depth 1 https://github.com/YoWASP/llvm-project 97196c8eeb1d495fa43bb8af2fb26af5ef5b89fb && git -C llvm-src checkout -q FETCH_HEAD
+# Without this, closing a file reports a stale error, and Clang fails to write some object files.
+git -C llvm-src apply "$here/llvm-wasi-close.patch"
 npm pack --silent @yowasp/clang@22.0.0-git20695-13 >/dev/null && mkdir -p yowasp sysroot && tar -xzf yowasp-clang-*.tgz -C yowasp && tar -xf yowasp/package/gen/llvm-resources.tar -C sysroot
 S=$work/sysroot
+# This wasi-libc needs a linker that defines __wasm_first_page_end, so LLD 21 or later. Zig's package has one.
+python3 -m venv venv && venv/bin/pip install -q ziglang==0.17.1
+printf '#!/bin/sh\nexec %s wasm-ld "$@"\n' "$(ls "$work"/venv/lib/python3*/site-packages/ziglang/zig)" > wasm-ld && chmod +x wasm-ld
+echo 'extern "C" int __cxa_thread_atexit(void (*)(void *), void *, void *) { return 0; }' > atexit.cc
+clang++-20 --target=wasm32-wasip1 --sysroot "$S" -O2 -c atexit.cc -o atexit.o
 mkdir -p cmod/Platform && echo 'set(WASI 1)' > cmod/Platform/WASI.cmake
 cat > tc.cmake <<END
 list(APPEND CMAKE_MODULE_PATH $work/cmod)
@@ -22,12 +30,12 @@ set(CMAKE_C_COMPILER /usr/bin/clang-20)
 set(CMAKE_C_COMPILER_TARGET wasm32-wasip1)
 set(CMAKE_CXX_COMPILER /usr/bin/clang++-20)
 set(CMAKE_CXX_COMPILER_TARGET wasm32-wasip1)
-set(CMAKE_LINKER /usr/bin/wasm-ld-20)
+set(CMAKE_LINKER $work/wasm-ld)
 set(CMAKE_AR /usr/bin/llvm-ar-20)
 set(CMAKE_RANLIB /usr/bin/llvm-ranlib-20)
 set(CMAKE_C_FLAGS "--sysroot $S -D_WASI_EMULATED_MMAN -mbulk-memory -msign-ext -mnontrapping-fptoint -mmultivalue")
 set(CMAKE_CXX_FLAGS "--sysroot $S -D_WASI_EMULATED_MMAN -mbulk-memory -msign-ext -mnontrapping-fptoint -mmultivalue")
-set(CMAKE_EXE_LINKER_FLAGS "--sysroot $S -fuse-ld=/usr/bin/wasm-ld-20 -nodefaultlibs -lc++ -lc++abi -lc -lwasi-emulated-mman $S/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first -Wl,--allow-undefined -Wl,--gc-sections -Wl,--strip-all")
+set(CMAKE_EXE_LINKER_FLAGS "--sysroot $S --no-wasm-opt -fuse-ld=$work/wasm-ld $work/atexit.o -nodefaultlibs -lc++ -lc++abi -lc -lwasi-emulated-mman $S/lib/wasm32-unknown-wasip1/libclang_rt.builtins.a -Wl,--max-memory=4294967296 -Wl,-z,stack-size=8388608,--stack-first -Wl,--gc-sections -Wl,--strip-all")
 END
 
 cmake -G Ninja -B tbl -S llvm-src/llvm -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
@@ -129,5 +137,5 @@ cmake -G Ninja -B arm -S llvm-src/llvm -DCMAKE_TOOLCHAIN_FILE=$work/tc.cmake -DL
  -DCLANG_INCLUDE_DOCS=OFF "-DCLANG_LINKS_TO_CREATE=clang;clang++" -DLLD_BUILD_TOOLS=OFF -DDEFAULT_SYSROOT=/usr -DCLANG_RESOURCE_DIR=/usr \
  -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
 ninja -C arm llvm-driver
-wasm-opt -O2 --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue --enable-mutable-globals arm/bin/llvm -o llvm.wasm
+wasm-opt -Os --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue --enable-mutable-globals arm/bin/llvm -o llvm.wasm
 gzip -9n < llvm.wasm > "$here/../vendor/toolchain/llvm.wasm.gz"

@@ -1,8 +1,6 @@
 import { GPIOPinState, LogLevel, Simulator, ConsoleLogger } from "rp2040js";
+import { FLASH } from "../toolchain/build.ts";
 import { bootromB1 } from "./bootrom.ts";
-
-const FLASH = 0x10000000;
-const SYST_CVR = 0x18;
 
 /** A Raspberry Pi Pico that runs a real firmware image one Cortex-M0+ instruction at a time, on its own simulated clock. */
 export class Pico {
@@ -19,7 +17,6 @@ export class Pico {
     mcu.loadBootrom(bootromB1);
     mcu.flash.fill(0xff);
     mcu.flash.set(image);
-    this.fixSysTick();
     mcu.uart[0].onByte = (byte) => this.onSerial(byte);
     mcu.gpio.forEach((pin, i) => pin.addListener((state) => this.onPin(i, state, this.nanos)));
     mcu.core.PC = FLASH;
@@ -50,17 +47,5 @@ export class Pico {
       }
       if (i % 4096 === 0 && performance.now() > deadline) return;
     }
-  }
-
-  /** Writing SYST_CVR must restart the count from the reload value. rp2040js 1.4.4 counts a full 24 bits first, 0.7 s here. */
-  private fixSysTick(): void {
-    const { ppb } = this.mcu;
-    const write = ppb.writeUint32.bind(ppb);
-    ppb.writeUint32 = (offset: number, value: number) => {
-      const starts = offset === 0x10 && (value & 1) === 1 && !ppb.systickTimer.enable;
-      if (starts && ppb.systickTimer.counter === 0) ppb.systickTimer.set(ppb.systickReload);
-      write(offset, value);
-      if (offset === SYST_CVR && ppb.systickTimer.enable) ppb.systickTimer.set(ppb.systickReload);
-    };
   }
 }
