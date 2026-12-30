@@ -1,8 +1,8 @@
-import { CylinderGeometry, Group, InstancedMesh, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Path, Shape, type BufferGeometry, type Mesh } from "three";
+import { CylinderGeometry, Group, InstancedMesh, LatheGeometry, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Path, Shape, Vector2, type BufferGeometry, type Mesh } from "three";
 import { PICO_PINS, PITCH } from "../circuit/board.ts";
 import { onBench } from "./light.ts";
 import { block, group, mesh, printOnto, raise, rod } from "./shapes.ts";
-import { draw, randomFrom } from "./textures.ts";
+import { draw, randomFrom, speckle } from "./textures.ts";
 
 const LENGTH = 51;
 const WIDTH = 21;
@@ -295,12 +295,85 @@ export function buildPico(): PicoModel {
 
 /** The USB cable that powers the Pico: a moulded plug and a lead that runs off the table to the left. `x` and `y` are where the socket opens. */
 export function buildCable(x: number, y: number): Group {
-  const rubber = onBench(new MeshStandardMaterial({ color: "#19191b", roughness: 0.62 }));
-  const steel = onBench(new MeshStandardMaterial({ color: "#c9cac9", metalness: 1, roughness: 0.3 }));
-  const plug = mesh(block(17, 7.2, 10.4, 1.1, 2.2), rubber, x - 10.2, y - 3.6);
-  const collar = mesh(new CylinderGeometry(2.0, 3.1, 9, 20).rotateZ(Math.PI / 2), rubber, x - 22.6, y);
-  collar.rotation.y = Math.PI;
-  const tip = mesh(block(3, 1.8, 6.6, 0.1, 0.3), steel, x - 0.6, y - 0.9);
+  const [long, deep, tall] = [17, 10.4, 7.2];
+  const grain = speckle().clone();
+  grain.repeat.set(1 / 16, 1 / 16);
+  const rubber = onBench(new MeshStandardMaterial({ color: "#232325", roughness: 0.6, bumpMap: grain, bumpScale: 0.7 }));
+  // The top has the sign for USB pressed into it, a frame around that, and the dust and scratches of a cable that lives in a drawer.
+  const paint = (surface: boolean) => (g: CanvasRenderingContext2D) => {
+    g.fillStyle = surface ? "#999999" : "#27272a";
+    g.fillRect(0, 0, 1024, 640);
+    const random = randomFrom(51);
+    for (let i = 0; i < 9000; i++) {
+      g.fillStyle = `rgba(${random() < 0.6 ? "200,198,192" : "0,0,0"},${random() ** 2 * 0.26})`;
+      g.fillRect(random() * 1024, random() * 640, 1 + random() * 3, 1 + random() * 3);
+    }
+    for (let i = 0; i < 40 && !surface; i++) {
+      const [px, py] = [random() * 1024, random() * 640];
+      g.strokeStyle = `rgba(190,188,182,${0.05 + random() * 0.16})`;
+      g.lineWidth = 1 + random();
+      g.beginPath();
+      g.moveTo(px, py);
+      g.lineTo(px + (random() - 0.5) * 320, py + (random() - 0.5) * 70);
+      g.stroke();
+    }
+    const dot = 1024 / long;
+    g.setTransform(dot, 0, 0, dot, 512, 320);
+    g.strokeStyle = g.fillStyle = surface ? "#1c1c1c" : "#1a1a1c";
+    g.lineWidth = 0.32;
+    g.lineCap = "round";
+    g.beginPath();
+    g.roundRect(-6.4, -3.2, 12.8, 6.4, 1.3);
+    g.moveTo(-3.6, 0);
+    g.lineTo(3, 0);
+    g.moveTo(-2, 0);
+    g.lineTo(-0.7, -1.4);
+    g.lineTo(0.7, -1.4);
+    g.moveTo(-0.9, 0);
+    g.lineTo(0.4, 1.4);
+    g.lineTo(1.5, 1.4);
+    g.stroke();
+    g.beginPath();
+    g.arc(-3.8, 0, 0.65, 0, 7);
+    g.moveTo(3, -0.6);
+    g.lineTo(4.2, 0);
+    g.lineTo(3, 0.6);
+    g.arc(0.9, -1.4, 0.42, 0, 7);
+    g.rect(1.3, 1, 0.8, 0.8);
+    g.fill();
+  };
+  const print = draw(1024, 640, paint(false));
+  const press = draw(1024, 640, paint(true), false);
+  const cover = onBench(new MeshStandardMaterial({ map: print, roughness: 0.6, bumpMap: press, bumpScale: 1.6 }));
+  // Two halves with the seam of the mould between them.
+  const half = tall / 2 - 0.05;
+  const plug = group(
+    mesh(printOnto(block(long, half, deep, 1.1, 2.2), -long / 2, -deep / 2, long, deep), cover, x - 10.2, y + 0.05),
+    mesh(block(long, half, deep, 1.1, 2.2), rubber, x - 10.2, y - tall / 2),
+    mesh(block(long - 0.3, 0.3, deep - 0.3, 0.05, 2.1), rubber, x - 10.2, y - 0.15),
+  );
+  // The sleeve that keeps the cable from kinking, cut into rings.
+  const sleeve: Vector2[] = [new Vector2(3.1, 0)];
+  for (let i = 0; i < 5; i++) for (const [r, h] of [[0, 1.1], [-0.55, 1.2], [-0.55, 1.75], [-0.12, 1.85]]) sleeve.push(new Vector2(3.1 - i * 0.2 + r, i * 1.85 + h));
+  sleeve.push(new Vector2(1.7, 9.4));
+  const collar = mesh(new LatheGeometry(sleeve, 28).rotateZ(Math.PI / 2), rubber, x - 18.2, y);
+  // The shell is folded from steel sheet: a seam along it, two springs that catch in the socket, and the marks of use.
+  const worn = draw(256, 512, (g) => {
+    g.fillStyle = "#d2d3d1";
+    g.fillRect(0, 0, 256, 512);
+    const random = randomFrom(8);
+    for (let i = 0; i < 260; i++) {
+      g.fillStyle = `rgba(${random() < 0.5 ? "255,255,255" : "70,70,72"},${random() * 0.22})`;
+      g.fillRect(0, random() * 512, 256, 0.6 + random() * 2);
+    }
+    g.fillStyle = "#1c1c1c";
+    g.fillRect(0, 254, 256, 5);
+    for (const at of [128, 384]) g.fillRect(70, at - 34, 110, 68);
+    g.fillStyle = "#b4b5b3";
+    for (const at of [128, 384]) g.fillRect(70, at - 24, 98, 48);
+  });
+  const steel = onBench(new MeshStandardMaterial({ map: worn, metalness: 1, roughness: 0.36 }));
+  const tip = mesh(printOnto(block(3, 1.8, 6.6, 0.1, 0.3), -1.5, -3.3, 3, 6.6), steel, x - 0.6, y - 0.9);
   const lead = mesh(rod([[x - 25, y, 0], [x - 36, y - 1.5, -1], [x - 52, y - 8.6, -8], [x - 70, 1.8, -24], [x - 92, 1.8, -44], [x - 125, -0.2, -58], [x - 200, -0.2, -52], [x - 420, -0.2, -90], [x - 830, -0.2, -140]], 1.8, 14), rubber);
   return group(plug, collar, tip, lead);
 }

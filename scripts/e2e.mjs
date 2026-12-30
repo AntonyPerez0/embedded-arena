@@ -24,14 +24,17 @@ async function openBench(page, url) {
   await page.waitForFunction(() => window.bench && !document.querySelector('[aria-busy="true"]'));
 }
 
+/** Takes WebGL away from the pages that this opens from now on. */
+const withoutWebGL = (page) => page.addInitScript(() => {
+  const { getContext } = HTMLCanvasElement.prototype;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    return /webgl/.test(kind) ? null : getContext.call(this, kind, ...rest);
+  };
+});
+
 /** Opens the Bench in a browser without WebGL. Everything has to work there too, and it is much quicker. */
 async function openFlat(page, url) {
-  await page.addInitScript(() => {
-    const { getContext } = HTMLCanvasElement.prototype;
-    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
-      return /webgl/.test(kind) ? null : getContext.call(this, kind, ...rest);
-    };
-  });
+  await withoutWebGL(page);
   await page.goto(`${url}/bench/`);
   await page.getByText("The 3D view could not open in this browser.").waitFor();
 }
@@ -73,6 +76,20 @@ async function hand(page, url) {
 /** Opens one of the tabs below the 3D view. */
 const tool = (page, name) => page.getByRole("tab", { name }).click();
 
+/** The mean colour of the page, as red, green and blue, in a square of 7 pixels around each spot. */
+async function colorsAt(page, spots) {
+  const shot = (await page.screenshot()).toString("base64");
+  return page.evaluate(async ({ shot, spots }) => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+    const g = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+    g.drawImage(picture, 0, 0);
+    return Object.fromEntries(Object.entries(spots).map(([name, { x, y }]) => {
+      const { data } = g.getImageData(Math.round(x) - 3, Math.round(y) - 3, 7, 7);
+      return [name, [0, 1, 2].map((c) => Math.round(data.filter((_, i) => i % 4 === c).reduce((sum, v) => sum + v, 0) / 49))];
+    }));
+  }, { shot, spots });
+}
+
 /** Touches a point with an instrument's lead, from the keyboard. */
 async function touch(page, label, point) {
   await page.getByRole("textbox", { name: label }).fill(point);
@@ -111,6 +128,8 @@ const reading = (page, led, pattern) => page.waitForFunction(
 /** Opens a page from the main navigation. */
 const goTo = (page, name) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name }).click();
 
+/** One address for each kind of page. */
+const KINDS = ["", "learn/", "learn/closed-loop/", "learn/priority-inversion/", "learn/spi-modes/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/sheet-lookup/", "office/excel-pivot/", "career/", "profile/", "bench/", "terms/", "nowhere/"];
 const isNarrow = async (page, where) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), `${where} is wider than the phone`);
 
 /** Progress in which everything on the lists is done, as the store saves it. */
@@ -183,10 +202,8 @@ const journeys = {
   },
   async "phone: every kind of page fits 360 pixels"(page, url) {
     await page.setViewportSize({ width: 360, height: 740 });
-    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = ((get) => function (kind, ...rest) {
-      return /webgl/.test(kind) ? null : get.call(this, kind, ...rest);
-    })(HTMLCanvasElement.prototype.getContext)));
-    for (const path of ["", "learn/", "learn/closed-loop/", "learn/priority-inversion/", "learn/spi-modes/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/sheet-lookup/", "office/excel-pivot/", "career/", "profile/", "bench/", "terms/", "nowhere/"]) {
+    await withoutWebGL(page);
+    for (const path of KINDS) {
       await page.goto(`${url}/${path}`);
       await page.getByRole("heading", { level: 1 }).waitFor();
       await isNarrow(page, `/${path}`);
@@ -197,6 +214,29 @@ const journeys = {
       await isNarrow(page, name);
     }
   },
+  // In two halves, so that they can run side by side.
+  ...Object.fromEntries(["first", "second"].map((name, half) => [`axe: every kind of page in both themes, on a desk and on a phone (${name} half)`, async (page, url) => {
+    // The theme changes on the open page, and axe must not measure colours that are still fading.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await withoutWebGL(page);
+    for (const path of KINDS.filter((_, i) => i % 2 === half)) {
+      await page.goto(`${url}/${path}`);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+      for (const width of [1440, 360]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const colorScheme of ["dark", "light"]) {
+          await page.emulateMedia({ colorScheme });
+          // Until the new size and colours are painted, axe can compare a text in one theme with a background in the other.
+          await page.evaluate(async () => {
+            for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+            await Promise.allSettled(document.getAnimations().map((animation) => animation.finished));
+          });
+          await accessible(page, `/${path}, ${colorScheme}, ${width} px`);
+        }
+      }
+    }
+  }])),
   async "career: evidence, a pasted ad, resume lines and an interview question, on a phone"(page, url) {
     await page.setViewportSize({ width: 360, height: 740 });
     // All of the module on testing but one step, and everything that the word "safety" and one project need.
@@ -588,6 +628,105 @@ const journeys = {
     const before = await frames();
     await page.waitForTimeout(1500);
     assert.equal(await frames(), before);
+  },
+  async "bench 3D: a probe leans away from the LED beside its hole"(page, url) {
+    const { at, settle } = await hand(page, url);
+    await connect(page, "LED", "Red", "c30", "c31");
+    await tool(page, "Multimeter");
+    await touch(page, "Red probe", "d30");
+    await touch(page, "Black probe", "d31");
+    await settle();
+    // From above, 20 mm up the probe, where its guard is wider than the LED.
+    await page.evaluate(() => window.bench.camera([-4, 300, 8], [-4, 0, 7.9], 20));
+    const [from, to, led] = [await at("a30"), await at("a40"), await at("led1")];
+    const mm = 25.4 / (to.x - from.x);
+    for (const lead of ["meter.red", "meter.black"]) {
+      const probe = await at(lead);
+      const apart = Math.hypot(probe.x - led.x, probe.y - led.y) * mm;
+      assert.ok(apart > 7, `${lead} stands ${apart.toFixed(1)} mm from the middle of the LED`);
+    }
+  },
+  async "bench 3D: the lens makes the mat soft, and nothing that lies on it"(page, url) {
+    const { at } = await hand(page, url);
+    const loose = (id, x, part) => ({ id, at: { x, z: 148.6, turn: 1 }, ...part });
+    // One can see the mat through each of these. They lie across the white line that is printed on it.
+    await page.evaluate((parts) => window.bench.board({ parts, wires: [], leads: {}, meter: "off", supply: { volts: 5, amps: 0.5, on: false }, room: { lux: 300, celsius: 21 } }), [
+      loose("glass", 14, { kind: "diode", model: "1N4148" }),
+      loose("burnt", 0, { kind: "diode", model: "1N4148", broken: "Destroyed for a picture." }),
+      loose("led", -14, { kind: "led", color: "green" }),
+    ]);
+    await page.addStyleTag({ content: ".bench-hint { visibility: hidden; }" });
+    await page.evaluate(() => window.bench.settle());
+    // The same view twice. Only the distance that is in focus differs: first that of the parts, then one right before the camera.
+    const [from, to] = [[0, 62, 57], [0, 2, 145]];
+    const near = from.map((v, i) => v + (to[i] - v) * 0.3);
+    const shots = [];
+    for (const focus of [to, near]) {
+      await page.evaluate(([from, focus]) => window.bench.camera(from, focus, 10), [from, focus]);
+      shots.push((await page.locator("canvas").first().screenshot()).toString("base64"));
+    }
+    const box = await page.locator("canvas").first().boundingBox();
+    const spots = {};
+    for (const id of ["glass", "burnt", "led"]) spots[id] = await at(id);
+    /** The largest change of a colour inside each part, how many pixels that is, and how much of the whole picture changed. */
+    const { inside, changed } = await page.evaluate(async ({ shots, spots, box }) => {
+      const [a, b] = await Promise.all(shots.map(async (shot) => {
+        const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+        const g = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+        g.drawImage(picture, 0, 0);
+        return g.getImageData(0, 0, picture.width, picture.height);
+      }));
+      const change = (i) => Math.max(...[0, 1, 2].map((c) => Math.abs(a.data[i + c] - b.data[i + c])));
+      // Each part has a colour that nothing around it has.
+      const isPart = { glass: (r, g, b) => r > b + 45, burnt: (r, g, b) => r + g + b < 150, led: (r, g, b) => g > Math.max(r, b) + 50 };
+      const inside = Object.fromEntries(Object.entries(spots).map(([id, spot]) => {
+        const [x, y] = [Math.round(spot.x - box.x), Math.round(spot.y - box.y)];
+        const part = (x, y) => isPart[id](...a.data.subarray(4 * (y * a.width + x), 4 * (y * a.width + x) + 3));
+        const changes = [];
+        for (let dy = -42; dy <= 42; dy++) {
+          for (let dx = -42; dx <= 42; dx++) {
+            const [px, py] = [x + dx, y + dy];
+            if (part(px, py) && part(px - 1, py) && part(px + 1, py) && part(px, py - 1) && part(px, py + 1)) changes.push(change(4 * (py * a.width + px)));
+          }
+        }
+        return [id, { pixels: changes.length, most: Math.max(...changes) }];
+      }));
+      let changed = 0;
+      for (let i = 0; i < a.data.length; i += 4) if (change(i) > 6) changed++;
+      return { inside, changed: changed / (a.width * a.height) };
+    }, { shots, spots, box });
+    assert.ok(changed > 0.003, `only ${(changed * 100).toFixed(2)} % of the picture got softer, so the mat does not`);
+    for (const [id, { pixels, most }] of Object.entries(inside)) {
+      assert.ok(pixels > 20, `only ${pixels} pixels of ${id} are in the picture`);
+      assert.ok(most <= 5, `${id} got softer with the mat: a colour changed by ${most} of 255`);
+    }
+  },
+  async "bench 3D: a graphics card that cannot draw into bright pictures shows the bench all the same"(page, url) {
+    // Without these extensions the browser refuses to draw into a picture of half floats, as it does on some older phones.
+    await page.addInitScript(() => {
+      const card = WebGL2RenderingContext.prototype;
+      const { getExtension, getSupportedExtensions } = card;
+      const isGone = (name) => name.startsWith("EXT_color_buffer");
+      card.getExtension = function (name) {
+        return isGone(name) ? null : getExtension.call(this, name);
+      };
+      card.getSupportedExtensions = function () {
+        return getSupportedExtensions.call(this).filter((name) => !isGone(name));
+      };
+    });
+    const { at, settle } = await hand(page, url);
+    await connect(page, "LED", "Red", "g40", "g41");
+    await settle();
+    await page.evaluate(() => window.bench.light({ led1: 0.01 }));
+    await page.evaluate(() => window.bench.camera([40, 60, 110], [15, 4, 0], 30));
+    // Only the canvas of a bench without the lens smooths edges itself.
+    assert.equal(await page.evaluate(() => document.querySelector("canvas").getContext("webgl2").getContextAttributes().antialias), true, "the bench did not take the way without the lens");
+    const [led, hole] = [await at("led1"), await at("bottom+25")];
+    const colors = await colorsAt(page, { led, board: { x: hole.x, y: hole.y + 22 }, mat: { x: hole.x, y: hole.y + 60 } });
+    // The colours that the same spots have with the lens. An LED that is off has a red of 146 there.
+    for (const [name, wanted] of Object.entries({ led: [195, 120, 116], board: [186, 182, 176], mat: [73, 92, 110] })) {
+      assert.ok(colors[name].every((v, i) => Math.abs(v - wanted[i]) <= 25), `${name} is rgb(${colors[name]}), not about rgb(${wanted})`);
+    }
   },
   async "bench 3D: touch a hole with a probe, and turn a knob to its stop"(page, url) {
     const { at, settle, drag } = await hand(page, url);
@@ -1335,9 +1474,7 @@ int main(void) {
   async "agreement: the keyboard alone, held keys, a double click, the Back button and another tab"(page, url) {
     const { dialog, started, agree, notNow } = await newVisitor(page);
     const focused = () => page.evaluate(() => document.activeElement.textContent);
-    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = ((get) => function (kind, ...rest) {
-      return /webgl/.test(kind) ? null : get.call(this, kind, ...rest);
-    })(HTMLCanvasElement.prototype.getContext)));
+    await withoutWebGL(page);
     await page.goto(`${url}/`);
     await goTo(page, "Bench");
     const run = page.getByRole("button", { name: /run$/i });

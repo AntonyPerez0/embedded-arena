@@ -4,8 +4,9 @@ import {
   CanvasTexture, Color, CylinderGeometry, Group, InstancedMesh, LatheGeometry, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Shape, Vector2, Vector3,
   type BufferGeometry,
 } from "three";
-import { METER_MODES, type MeterMode } from "../circuit/board.ts";
+import { METER_MODES, type Lead, type MeterMode } from "../circuit/board.ts";
 import { onBench } from "./light.ts";
+import type { TIP } from "../physics/probe.ts";
 import { block, group, mesh, outline, printOnto, raise, rod } from "./shapes.ts";
 import { draw, randomFrom, speckle } from "./textures.ts";
 
@@ -182,7 +183,7 @@ export function buildMeter(): InstrumentModel<{ mode: MeterMode; text: string; u
 
   const jacks: Vector3[] = [];
   for (const [x, material] of [[20, redPlastic], [0, black], [-20, redPlastic]] as const) {
-    root.add(mesh(lathe([[2.3, 0], [2.3, 1.5], [2.6, 1.8], [4.4, 1.8], [4.8, 1.4], [4.8, 0]], 32), material, x, top, 57), mesh(new CylinderGeometry(2.3, 2.3, 0.2, 24), hole, x, top + 0.2, 57));
+    root.add(mesh(lathe([[4.8, 0], [4.8, 1.4], [4.4, 1.8], [2.6, 1.8], [2.3, 1.5], [2.3, 0]], 32), material, x, top, 57), mesh(new CylinderGeometry(2.3, 2.3, 0.2, 24), hole, x, top + 0.2, 57));
     jacks.push(new Vector3(x, top + 1.5, 57));
   }
   const show = ({ mode, text, unit }: { mode: MeterMode; text: string; unit: string }) => {
@@ -212,7 +213,7 @@ export function buildMeter(): InstrumentModel<{ mode: MeterMode; text: string; u
 
 /** Lead entries on a front plate at z = 0: a ring with a dark middle. */
 function socket(x: number, y: number, material: MeshStandardMaterial): Group {
-  const root = group(mesh(lathe([[0.001, 6], [1.9, 6], [1.9, 8.6], [3.6, 8.6], [3.9, 8.2], [3.9, 1.2], [4.8, 1.2], [4.8, 0]], 32), material), mesh(new CylinderGeometry(1.9, 1.9, 0.1, 20), hole, 0, 6.2));
+  const root = group(mesh(lathe([[4.8, 0], [4.8, 1.2], [3.9, 1.2], [3.9, 8.2], [3.6, 8.6], [1.9, 8.6], [1.9, 6], [0.001, 6]], 32), material), mesh(new CylinderGeometry(1.9, 1.9, 0.1, 20), hole, 0, 6.2));
   root.position.set(x, y, 0);
   root.rotation.x = Math.PI / 2;
   return root;
@@ -227,7 +228,7 @@ export function buildScope(): InstrumentModel<HTMLCanvasElement | null> {
   const [width, height, depth] = [310, 150, 110];
   const root = new Group();
   const shell = rough("#d3d2cc", 0.6, 0.3);
-  const dark = rough("#34373b", 0.6, 0.3);
+  const dark = rough("#4a4e53", 0.6, 0.3);
   const lift = 5;
   const [h, front] = [height - lift, depth / 2];
   const body = mesh(upright(raise(outline(new Shape(), 0, 0, width, h, 9), depth - 6, 2, 8), depth - 6), shell, 0, lift + h / 2, front - 4);
@@ -252,10 +253,10 @@ export function buildScope(): InstrumentModel<HTMLCanvasElement | null> {
   ];
   const buttons: [number, number, string, string][] = [[-44, 45, "CH 1", "#d5b021"], [-12, 45, "CH 2", "#3aa7c4"], [23, 45, "CURSOR", "#55595e"], [55, 45, "RUN", "#3d8d49"], [23, 59, "MEASURE", "#55595e"], [55, 59, "SINGLE", "#55595e"], [55, -19, "MENU", "#55595e"], [-44, 59, "AUTO", "#55595e"], [-12, 59, "SAVE", "#55595e"]];
   plate(right, middle, 150, h - 8, sheet(150, h - 8, 8, (g) => {
-    g.fillStyle = "#3b3e42";
+    g.fillStyle = "#54585d";
     g.fillRect(-75, -75, 150, 150);
     used(g, 150, h, 8);
-    g.strokeStyle = "rgba(225,226,220,0.4)";
+    g.strokeStyle = "rgba(225,226,220,0.55)";
     g.lineWidth = 0.35;
     for (const [x, y, w, tall, title] of [[-28, 0, 60, 74, "VERTICAL"], [23, 0, 34, 74, "HORIZONTAL"], [57.5, 0, 31, 74, "TRIGGER"]] as const) {
       g.beginPath();
@@ -469,8 +470,15 @@ export function buildLogic(): InstrumentModel<{ on: boolean }> {
   return { root, jacks: Array.from({ length: 9 }, (_, i) => new Vector3(spot(i), 7, depth / 2 + 6)), show: ({ on }) => void (lamp.emissiveIntensity = on ? 2.4 : 0) };
 }
 
-/** The tips of the leads, in mm: how long they are, and their radius for collisions. */
-export const TIP = { probe: { length: 62, radius: 4 }, hook: { length: 40, radius: 2.6 }, clip: { length: 40, radius: 4 } } as const;
+/** The plug that a lead has at its instrument. The jack is at the origin, and the cable leaves at y = 18. */
+export function buildBoot(lead: Lead, color: string): Group {
+  const plastic = rough(color, 0.5, 0.2);
+  const cuff: [number, number][] = [[2.1, 11], [2.1, 11.7], [1.75, 11.8], [1.75, 12.6], [1.95, 12.7], [1.95, 13.4], [1.6, 13.5], [1.6, 14.3], [1.75, 14.4], [1.75, 15.1], [1.4, 15.2], [1.3, 18.2], [0.001, 18.3]];
+  if (lead.startsWith("logic")) return group(mesh(block(2.48, 17, 2.48, 0.14, 0.22), plastic, 0, -5.8), mesh(lathe([[1, 11], [0.9, 18.2], [0.001, 18.3]], 16), plastic));
+  if (lead === "scope.1" || lead === "scope.2") return group(mesh(lathe([[5.2, -10], [7.1, -9.8], [7.2, -3], [6.6, -2.6], [6.6, 1], [5.4, 2.2], [3, 2.4]]), steel), mesh(lathe([[3, 2], [3, 8], ...cuff], 28), plastic));
+  // A banana plug in its shroud, with a ribbed grip.
+  return group(mesh(lathe([[2.2, -4], [2.2, 0.1], [4.1, 0.2], [4.3, 0.6], [4.3, 5], [3.7, 5.6], [3.7, 9.6], [3.1, 10.8], ...cuff], 32), plastic));
+}
 
 /** The end of a lead. Its metal tip is at the origin, and the cable leaves at the top. */
 export function buildTip(style: keyof typeof TIP, color: string): Group {
@@ -480,23 +488,23 @@ export function buildTip(style: keyof typeof TIP, color: string): Group {
     for (let i = 0; i < 6; i++) grip.setMatrixAt(i, new Matrix4().makeTranslation(0, 28 + i * 2.1, 0));
     return group(
       mesh(lathe([[0.001, 0], [0.35, 0.9], [0.95, 3.4], [1, 15.5]], 20), steel),
-      mesh(lathe([[1.05, 14.6], [1.9, 14.8], [2.3, 15.6], [2.9, 21.4], [3.1, 22], [5.2, 22.4], [5.6, 23], [5.2, 23.7], [3.7, 24.3], [3.7, 26.6], [3.95, 27.2], [3.95, 40.5], [3.6, 42], [3.4, 52], [2.7, 54], [2.3, 61.6], [1.6, 62]], 32), plastic),
+      mesh(lathe([[0.001, 14.6], [1.05, 14.6], [1.9, 14.8], [2.3, 15.6], [2.9, 21.4], [3.1, 22], [5.2, 22.4], [5.6, 23], [5.2, 23.7], [3.7, 24.3], [3.7, 26.6], [3.95, 27.2], [3.95, 40.5], [3.6, 42], [3.4, 52], [2.7, 54], [2.3, 57], [2.0, 57.1], [2.0, 57.8], [2.2, 57.9], [2.1, 59], [1.8, 59.1], [1.8, 59.8], [2, 59.9], [1.7, 61.9], [0.001, 62.2]], 32), plastic),
       grip,
     );
   }
   if (style === "hook") {
     return group(
       mesh(rod([[0.75, 1.3, 0], [0.5, 0.2, 0], [0, 0, 0], [-0.35, 0.5, 0], [-0.3, 2, 0], [-0.1, 6, 0]], 0.28, 8, 0.4), steel),
-      mesh(lathe([[0.55, 3.6], [0.95, 3.7], [1.25, 9], [1.45, 17], [2.3, 19], [2.5, 20], [2.5, 27.4], [2.2, 28.2], [1.3, 28.4]], 24), plastic),
-      mesh(lathe([[1.2, 28], [1.2, 32], [2.7, 32.4], [2.8, 33], [2.8, 34.2], [1.7, 35.2], [1.4, 39.8], [0.9, 40]], 24), plastic),
+      mesh(lathe([[0.001, 3.6], [0.55, 3.6], [0.95, 3.7], [1.25, 9], [1.45, 17], [2.3, 19], [2.5, 20], [2.5, 27.4], [2.2, 28.2], [0.001, 28.4]], 24), plastic),
+      mesh(lathe([[1.2, 28], [1.2, 32], [2.7, 32.4], [2.8, 33], [2.8, 34.2], [1.7, 35.2], [1.4, 39.8], [0.001, 40.1]], 24), plastic),
     );
   }
   // An oscilloscope's probe: a sprung hook, a grey body with finger guards, and a ring in the channel's colour.
   const grey = rough("#4a4d52", 0.55, 0.2);
   return group(
     mesh(rod([[1, 1.6, 0], [0.7, 0.3, 0], [0, 0, 0], [-0.45, 0.7, 0], [-0.35, 2.4, 0], [0, 7, 0]], 0.38, 8, 0.4), steel),
-    mesh(lathe([[0.8, 4.4], [1.3, 4.6], [2.3, 11], [2.9, 13], [4.5, 13.4], [4.7, 14], [4.4, 14.6], [3.2, 15], [3.2, 18]], 28), grey),
-    mesh(lathe([[3.4, 18], [3.6, 18.3], [3.6, 21.5], [3.4, 21.8]], 28), plastic),
-    mesh(lathe([[3.2, 21.8], [3.3, 24], [2.8, 33], [2.1, 34.5], [1.9, 39.6], [1.2, 40]], 28), grey),
+    mesh(lathe([[0.001, 4.4], [0.8, 4.4], [1.3, 4.6], [2.3, 11], [2.9, 13], [4.5, 13.4], [4.7, 14], [4.4, 14.6], [3.2, 15], [3.2, 18]], 28), grey),
+    mesh(lathe([[3, 18], [3.4, 18], [3.6, 18.3], [3.6, 21.5], [3.4, 21.8], [3, 21.8]], 28), plastic),
+    mesh(lathe([[3.2, 21.8], [3.3, 24], [2.8, 33], [2.1, 34.5], [1.9, 39.6], [0.001, 40.1]], 28), grey),
   );
 }

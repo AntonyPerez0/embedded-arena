@@ -1,4 +1,5 @@
-import { Color, Group, Sprite, SpriteMaterial, type Vector3 } from "three";
+import { Color, Group, OneMinusSrcAlphaFactor, Sprite, SpriteMaterial, type Vector3 } from "three";
+import { inTheAir } from "./lens.ts";
 import { CLEAR_LAYER } from "./light.ts";
 import { draw, randomFrom } from "./textures.ts";
 
@@ -26,7 +27,7 @@ export class Smoke {
     this.root.position.copy(at);
     this.puffs = Array.from({ length: PUFFS }, () => {
       const grey = 0.55 + 0.2 * random();
-      const sprite = new Sprite(new SpriteMaterial({ map: soft, color: new Color(grey, grey, grey * 1.03), transparent: true, depthWrite: false, opacity: 0 }));
+      const sprite = new Sprite(inTheAir(new SpriteMaterial({ map: soft, color: new Color(grey, grey, grey * 1.03), transparent: true, depthWrite: false, opacity: 0 }), OneMinusSrcAlphaFactor));
       sprite.layers.set(CLEAR_LAYER);
       sprite.renderOrder = 4;
       this.root.add(sprite);

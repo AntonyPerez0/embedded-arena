@@ -42,10 +42,25 @@ export function raise(shape: Shape, height: number, bevel = 0, curveSegments = 6
 export const block = (width: number, height: number, depth: number, bevel = 0.1, corner = 0.15) =>
   raise(outline(new Shape(), 0, 0, width, depth, corner), height, bevel, 3);
 
-/** A round wire through some points. */
+/** A round wire through some points, closed at both ends. */
 export function rod(points: [number, number, number][], radius: number, sides = 10, tension = 0.5): BufferGeometry {
   const curve = new CatmullRomCurve3(points.map((p) => new Vector3(...p)), false, "catmullrom", tension);
-  return new TubeGeometry(curve, points.length * 8, radius, sides);
+  const pieces = points.length * 8;
+  const tube = new TubeGeometry(curve, pieces, radius, sides);
+  const [position, normal, uv] = ["position", "normal", "uv"].map((name) => [...tube.attributes[name].array]);
+  const index = [...tube.index!.array];
+  for (const end of [0, 1]) {
+    const [middle, ring] = [position.length / 3, end * pieces * (sides + 1)];
+    position.push(...curve.getPointAt(end).toArray());
+    normal.push(...curve.getTangentAt(end).multiplyScalar(2 * end - 1).toArray());
+    uv.push(end, 0);
+    for (let i = 0; i < sides; i++) index.push(middle, ring + i + end, ring + i + 1 - end);
+  }
+  tube.setIndex(index);
+  tube.setAttribute("position", new Float32BufferAttribute(position, 3));
+  tube.setAttribute("normal", new Float32BufferAttribute(normal, 3));
+  tube.setAttribute("uv", new Float32BufferAttribute(uv, 2));
+  return tube;
 }
 
 /** Set texture coordinates from the position seen from above, for a print that covers this rectangle. */

@@ -10,11 +10,13 @@ import {
   type Board, type Hole, type Kind, type Lead, type Part, type Point, type Wire as WireData, type WireEnd,
 } from "../circuit/board.ts";
 import type { Readings } from "../emulator/simulation.ts";
+import { TIP, inReach, leanClear, solidsOf } from "../physics/probe.ts";
 import { PLUG, STEP, Wire, type Pose, type Solid, type Tip, type Vec } from "../physics/wire.ts";
 import { buildBreadboard } from "./breadboard.ts";
 import { click } from "./click.ts";
+import { Lens, samplesForLens } from "./lens.ts";
 import { CLEAR_LAYER, measureHeights, setGlows } from "./light.ts";
-import { TIP, buildLogic, buildMeter, buildScope, buildSupply, buildTip, type InstrumentModel } from "./instruments.ts";
+import { buildBoot, buildLogic, buildMeter, buildScope, buildSupply, buildTip, type InstrumentModel } from "./instruments.ts";
 import { buildPart, type PartModel } from "./parts.ts";
 import { canSize } from "./parts/passives.ts";
 import { buildCable, buildPico, type PicoModel } from "./pico.ts";
@@ -88,9 +90,9 @@ const BOXES: Partial<Record<Kind, [Vec, Vec]>> = {
   accelerometer: [[8.89, 3.6, 6.2], [10.2, 1.1, 7.6]],
   digit: [[5.08, 4.1, -7.62], [6.3, 4.1, 9.5]],
 };
-/** Parts between two bent legs: how high their body reaches, and how thick it is. */
-const STANDING: Partial<Record<Kind, { high: number; radius: number }>> = {
-  led: { high: 9.8, radius: 2.7 }, rgb: { high: 10.4, radius: 2.7 }, ldr: { high: 5.5, radius: 2.4 }, ntc: { high: 8.6, radius: 1.4 }, ceramic: { high: 6, radius: 1.8 }, electrolytic: { high: 9, radius: 3.2 },
+/** Parts between two bent legs: where their body starts over the board, how high it reaches, and how thick it is. */
+const STANDING: Partial<Record<Kind, { low: number; high: number; radius: number }>> = {
+  led: { low: 3.6, high: 9.8, radius: 2.7 }, rgb: { low: 4.2, high: 10.4, radius: 2.7 }, ldr: { low: 3, high: 5.5, radius: 2.4 }, ntc: { low: 3, high: 8.6, radius: 1.4 }, ceramic: { low: 2, high: 6, radius: 1.8 }, electrolytic: { low: 0, high: 9, radius: 3.2 },
 };
 /** How a part lies on the mat: how high its first leg is, and whether it lies on its back. */
 const LYING: Partial<Record<Kind, { high: number; flat: boolean }>> = {
@@ -100,8 +102,12 @@ const LYING: Partial<Record<Kind, { high: number; flat: boolean }>> = {
 const STANDS = { high: 6, flat: false };
 /** What a finger can do something to, other than pick it up. */
 const SENSES: Kind[] = ["ldr", "ntc", "thermometer", "accelerometer", "motor"];
-/** Where a lead leaves a body: hardly any plug there. */
+/** Where a lead leaves a body: no plug there, only the first straight bit of it. */
 const ROOT: Tip = { length: 3, radius: 0.8 };
+/** The plug at an instrument's end of a lead, from the jack to where the cable leaves it. */
+const BOOT: Tip = { length: 18, radius: 3 };
+/** A plug's housing is square, so this is between half its side and half its diagonal. */
+const plugSolid = ({ at, up }: Pose): Solid => ({ kind: "capsule", from: at, to: at.map((v, i) => v + up[i] * PLUG.length) as Vec, radius: 1.5 });
 /** Where the probes of an instrument lie while they touch nothing, as x and z, and which way their leads point. */
 const PARKED = {
   meter: (i: number): [number, number] => [38 + 6 * i, 78 + 13 * i],
@@ -124,6 +130,8 @@ export async function openScene(container: HTMLElement, events: SceneEvents): Pr
 export class BenchScene {
   readonly canvas: HTMLCanvasElement;
   private readonly renderer: WebGLRenderer;
+  /** Missing on a machine that cannot draw into the lens's picture. The scene then goes straight to the canvas. */
+  private readonly lens: Lens | null;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(26, 1, 8, 4000);
   private readonly controls: OrbitControls;
@@ -139,6 +147,8 @@ export class BenchScene {
   private readings: Pick<Readings, "leds" | "values" | "meter" | "supply"> = { leds: {}, values: {}, meter: null, supply: null };
   private readonly screens = new Map<string, Uint8Array | null>();
   private readonly cords = new Map<string, Cord>();
+  /** How each touching lead leans, and what that was worked out from. */
+  private readonly leans = new Map<Lead, { from: string; up: Vec }>();
   private readonly instruments: Record<"meter" | "scope" | "logic" | "supply", Instrument>;
   private readonly smokes: Smoke[] = [];
   private finger: ReturnType<typeof setTimeout> | undefined;
@@ -161,7 +171,9 @@ export class BenchScene {
   constructor(container: HTMLElement, events: SceneEvents, files: { light: Texture; wood: Texture; woodNormal: Texture; woodSurface: Texture }) {
     this.events = events;
     this.container = container;
-    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    const samples = samplesForLens();
+    this.lens = samples > 0 ? new Lens(samples) : null;
+    this.renderer = new WebGLRenderer({ antialias: !this.lens, powerPreference: "high-performance" });
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
     this.renderer.shadowMap.enabled = true;
@@ -173,7 +185,7 @@ export class BenchScene {
     this.tag.className = "bench-tag";
     this.tag.hidden = true;
 
-    lightStudio(this.renderer, this.scene, files.light);
+    lightStudio(this.renderer, this.scene, files.light, !this.lens);
     this.scene.add(buildTable(files), buildMat(), buildBreadboard(), buildCable(PICO_X - 1.3, SURFACE + 3.54 + 1.35));
     this.pico = buildPico();
     const pin1 = HOLES.get("c1")!;
@@ -199,7 +211,7 @@ export class BenchScene {
       meter: stand(buildMeter(), [143, 0, 42], -0.1, [38, 17, 76], [0, 1, 0], "probe", starting("meter")),
       scope: stand(buildScope(), [-85, -MAT.thick, -205], 0.14, [155, 76, 55], [0, 0, 1], "clip", starting("scope")),
       supply: stand(buildSupply(), [145, -MAT.thick, -215], -0.16, [65, 80, 100], [0, 0, 1], "clip", starting("supply")),
-      logic: stand(buildLogic(), [-128, 0, 62], 0.25, [28, 7, 14], [0, 0, -1], "hook", starting("logic")),
+      logic: stand(buildLogic(), [-128, 0, 62], 0.25, [28, 7, 14], [0, 0, 1], "hook", starting("logic")),
     };
 
     this.camera.layers.enable(CLEAR_LAYER);
@@ -229,6 +241,7 @@ export class BenchScene {
     cancelAnimationFrame(this.frame);
     this.watcher.disconnect();
     this.controls.dispose();
+    this.lens?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.canvas.remove();
@@ -499,6 +512,15 @@ export class BenchScene {
         wanted.set(`${part.id}.${i}`, { owner: part.id, color, poses: [plug, out], tip: null, tipColor: color });
       });
     }
+    // What a probe has to lean away from: the parts, the plugs around it, and the leads that were placed before it.
+    const around = this.solids(true);
+    for (const { ends } of this.board.wires) {
+      ends.forEach((end, i) => {
+        if ("hole" in end) around.push(plugSolid(this.poseOf(end, ends[1 - i])));
+      });
+    }
+    // What is carried is not in the way until it is put down, just as in `solids`.
+    for (const { owner, poses } of wanted.values()) if (this.held?.id !== owner) around.push(plugSolid(poses[0]));
     for (const { model, out, tip, leads } of Object.values(this.instruments)) {
       if (!model.root.visible) continue;
       model.root.updateWorldMatrix(true, true);
@@ -512,7 +534,13 @@ export class BenchScene {
         const [px, pz] = PARKED[kind](i);
         const parked: Pose = { at: [px, TIP[tip].radius, pz], up: PARKED_WAY[kind] };
         const style = lead === "scope.ground" || lead === "logic.ground" ? "hook" : tip;
-        wanted.set(lead, { owner: lead, color: LEAD_COLOR(lead)!, poses: [point === undefined ? parked : this.metalAt(point, LEADS.indexOf(lead)), { at: jack.toArray(), up: away.toArray() }], tip: style, tipColor: TIP_COLOR(lead)! });
+        let pose = parked;
+        if (point !== undefined) {
+          const { at, up } = this.metalAt(point, LEADS.indexOf(lead));
+          pose = { at, up: this.leanOf(lead, style, at, up, around) };
+          around.push(...solidsOf(TIP[style], at, pose.up));
+        }
+        wanted.set(lead, { owner: lead, color: LEAD_COLOR(lead)!, poses: [pose, { at: jack.toArray(), up: away.toArray() }], tip: style, tipColor: TIP_COLOR(lead)! });
       });
     }
     for (const [key, cord] of this.cords) {
@@ -532,9 +560,9 @@ export class BenchScene {
           this.scene.remove(old.model.root);
           free(old.model.root);
         }
-        const tips: [Tip, Tip] = [tip ? TIP[tip] : PLUG, ROOT];
+        const tips: [Tip, Tip] = [tip ? TIP[tip] : PLUG, tip ? BOOT : ROOT];
         const wire = new Wire(Math.max(tip ? 300 : 90, Math.ceil((far * 1.25 + 40) / 50) * 50), poses, seedOf(key), tips);
-        cord = { wire, owner, poses, model: buildWire(color, wire, [tip ? buildTip(tip, tipColor) : undefined, new Group()]) };
+        cord = { wire, owner, poses, model: tip ? buildWire(color, wire, [buildTip(tip, tipColor), buildBoot(key as Lead, color)]) : buildWire(color, wire, [], true) };
         this.cords.set(key, cord);
         this.scene.add(cord.model.root);
       }
@@ -542,6 +570,17 @@ export class BenchScene {
       if (!(this.held?.kind === "lead" && this.held.id === key)) cord!.wire.hold(0, poses[0], true);
       cord!.wire.hold(1, poses[1], true);
     }
+  }
+
+  /** Which way a probe leans clear. It is worked out again only when its place or something in its reach has changed, because this runs on every frame while a motor is carried. */
+  private leanOf(lead: Lead, style: keyof typeof TIP, at: Vec, wanted: Vec, around: Solid[]): Vec {
+    const near = inReach(TIP[style], at, around);
+    const from = JSON.stringify([at, wanted, near]);
+    const known = this.leans.get(lead);
+    if (known?.from === from) return known.up;
+    const up = leanClear(TIP[style], at, wanted, near);
+    this.leans.set(lead, { from, up });
+    return up;
   }
 
   private poseOf(end: WireEnd, other: WireEnd): Pose {
@@ -594,8 +633,8 @@ export class BenchScene {
     });
   }
 
-  /** Everything that a wire can lie on. Other wires are not part of it. */
-  private solids(): Solid[] {
+  /** Everything that a wire can lie on. Other wires are not part of it. A probe also gets in under a body that stands on its legs, which a wire does not. */
+  private solids(underBodies = false): Solid[] {
     const solids = [...FIXED];
     for (const { model, solid } of Object.values(this.instruments)) if (model.root.visible) solids.push(solid);
     for (const [id, { legs, target, holder }] of this.parts) {
@@ -606,7 +645,7 @@ export class BenchScene {
       const [mx, mz] = [(first.x + second.x) / 2, (first.z + second.z) / 2];
       const box = BOXES[part.kind];
       const standing = STANDING[part.kind];
-      if (standing) solids.push({ kind: "capsule", from: local(mx, isPlaced(part) ? 0 : 3, mz), to: local(mx, standing.high, mz), radius: standing.radius });
+      if (standing) solids.push({ kind: "capsule", from: local(mx, !isPlaced(part) ? 3 : underBodies ? Math.min(standing.high, standing.low + standing.radius) : 0, mz), to: local(mx, standing.high, mz), radius: standing.radius });
       else if (box) {
         // A rigid part stands turned by quarters, so its box stays a box along the axes.
         const natural = footprint(part);
@@ -745,11 +784,12 @@ export class BenchScene {
     if (this.moved) {
       this.scene.updateMatrixWorld();
       this.showLight();
-      measureHeights(this.renderer, this.scene);
+      if (this.lens) measureHeights(this.renderer, this.scene);
       this.renderer.shadowMap.needsUpdate = true;
       this.moved = false;
     }
-    this.renderer.render(this.scene, this.camera);
+    if (this.lens) this.lens.render(this.renderer, this.scene, this.camera, this.controls.getDistance());
+    else this.renderer.render(this.scene, this.camera);
     this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames ?? 0) + 1);
     this.placeTag();
     if (busy) this.invalidate();

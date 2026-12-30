@@ -47,11 +47,17 @@ function scratches(g: CanvasRenderingContext2D, color: (strength: number, dark: 
   }
 }
 
-/** The board's face as it is after some years: the print, a little yellowing, and dirt where plugs have been pushed in. 25 dots for each millimetre. */
+/** Where hands go, the plastic greys a little: along the rims and over the middle rows. */
+function handling(random: () => number, stain: (x: number, z: number, r: number, color: string, strength: number) => void) {
+  for (let i = 0; i < 40; i++) stain((random() - 0.5) * W, (random() < 0.5 ? -1 : 1) * (D / 2 - random() * 3), 2 + random() * 7, "98,98,95", 0.03 + random() * 0.07);
+  for (let i = 0; i < 18; i++) stain((random() - 0.4) * W * 0.8, (random() - 0.5) * D * 0.7, 5 + random() * 11, "104,104,101", 0.03 + random() * 0.06);
+}
+
+/** The board's face as it is after some years: the print, a trace of yellowing, and faint grey marks from hands and plugs. 25 dots for each millimetre. */
 function face() {
   const scale = 4096 / W;
   return draw(4096, Math.round(D * scale), (g) => {
-    g.fillStyle = "#ebe7dc";
+    g.fillStyle = "#e4e1d8";
     g.fillRect(0, 0, 4096, 4096);
     g.setTransform(scale, 0, 0, scale, (W / 2) * scale, (D / 2) * scale);
     const random = randomFrom(41);
@@ -65,20 +71,21 @@ function face() {
     };
     // The sun has reached one end for longer than the other.
     const sun = g.createLinearGradient(-W / 2, 0, W / 2, D / 3);
-    sun.addColorStop(0, "rgba(214,196,146,0.03)");
-    sun.addColorStop(1, "rgba(214,192,132,0.26)");
+    sun.addColorStop(0, "rgba(214,200,158,0.02)");
+    sun.addColorStop(1, "rgba(214,200,158,0.14)");
     g.fillStyle = sun;
     g.fillRect(-W / 2, -D / 2, W, D);
-    for (let i = 0; i < 26; i++) stain((random() - 0.5) * W, (random() - 0.5) * D, 6 + random() * 16, random() < 0.6 ? "150,138,112" : "255,253,246", 0.05 + random() * 0.07);
+    for (let i = 0; i < 26; i++) stain((random() - 0.5) * W, (random() - 0.5) * D, 6 + random() * 16, random() < 0.5 ? "128,128,122" : "255,254,250", 0.03 + random() * 0.05);
+    handling(random, stain);
     g.textAlign = "center";
     g.textBaseline = "middle";
-    const print = (text: string, x: number, z: number, size: number, weight = 500) => {
+    const print = (text: string, x: number, z: number, size: number, weight = 580) => {
       g.font = `${weight} ${size}px "Inter Variable", Arial, sans-serif`;
-      g.globalAlpha = 0.72 + random() * 0.28;
+      g.globalAlpha = 0.9 + random() * 0.1;
       g.fillText(text, x + (random() - 0.5) * 0.06, z);
       g.globalAlpha = 1;
     };
-    g.fillStyle = "#4a4a48";
+    g.fillStyle = "#2c2c2d";
     for (const side of [1, -1]) {
       for (let row = 1; row <= BREADBOARD.rows; row++) if (row === 1 || row % 5 === 0) print(String(row), rowX(row), side * 16.35, 1.75);
       [...COLUMNS].forEach((column, c) => print(column, side * rowX(0.93), HOLES.get(`${COLUMNS[c]}1`)!.z - 0.1, 1.85));
@@ -88,28 +95,28 @@ function face() {
       const outward = name === "top-" || name === "top+" ? -1 : 1;
       // The two lines enclose their pair of rails.
       const outer = Math.abs(z) > 9 * PITCH ? outward : -outward;
-      g.fillStyle = g.strokeStyle = positive ? "#c4302b" : "#2a55a5";
+      g.fillStyle = g.strokeStyle = positive ? "#c22a25" : "#2450a3";
       g.lineWidth = 0.42;
       g.beginPath();
       g.moveTo(rowX(1.6), z + outer * 1.72);
       g.lineTo(rowX(62.4), z + outer * 1.72);
       g.stroke();
       for (const x of [rowX(1.15), rowX(62.85)]) print(positive ? "+" : "−", x, z, 2.9, 600);
-      // The ink has come off in specks, more where hands rest.
-      for (let i = 0; i < 260; i++) {
-        g.fillStyle = `rgba(235,231,220,${0.15 + random() * 0.45})`;
+      // The ink has come off in a few small specks.
+      for (let i = 0; i < 90; i++) {
+        g.fillStyle = `rgba(228,225,216,${0.1 + random() * 0.3})`;
         g.beginPath();
         g.ellipse((random() - 0.5) * W, z + outer * 1.72 + (random() - 0.5) * 0.4, 0.03 + random() ** 4 * 0.3, 0.02 + random() * 0.05, 0, 0, 7);
         g.fill();
       }
     }
-    // Fingers and plugs leave grey around the holes, most in the middle rows.
+    // Plugs leave a breath of grey around some holes, most in the middle rows.
     for (const { x, z } of HOLES.values()) {
       const use = random() ** 2.2 * (1 - 0.6 * Math.abs(x / W) * 2);
       if (use < 0.12) continue;
-      stain(x + (random() - 0.5) * 0.4, z + (random() - 0.5) * 0.4, 1.35 + use * 0.9, "88,78,62", 0.16 + use * 0.6);
+      stain(x + (random() - 0.5) * 0.4, z + (random() - 0.5) * 0.4, 1.3 + use * 0.8, "92,92,90", 0.05 + use * 0.2);
     }
-    scratches(g, (strength, dark) => (dark ? `rgba(96,88,72,${strength * 0.34})` : `rgba(255,255,252,${strength * 0.5})`));
+    scratches(g, (strength, dark) => (dark ? `rgba(96,96,93,${strength * 0.24})` : `rgba(255,255,252,${strength * 0.5})`));
   });
 }
 
@@ -120,7 +127,7 @@ function finish() {
     g.fillStyle = "rgb(150,150,150)";
     g.fillRect(0, 0, 2048, 2048);
     g.globalAlpha = 0.55;
-    g.drawImage(clouds(512, 140, 120, 5, 5).image as HTMLCanvasElement, 0, 0, 2048, 2048);
+    g.drawImage(clouds(512, 150, 130, 5, 5).image as HTMLCanvasElement, 0, 0, 2048, 2048);
     g.globalAlpha = 1;
     g.setTransform(scale, 0, 0, scale, (W / 2) * scale, (D / 2) * scale);
     scratches(g, (strength, dark) => (dark ? `rgba(60,60,60,${strength * 0.6})` : `rgba(235,235,235,${strength * 0.8})`));
@@ -155,7 +162,7 @@ function sheetWithout(openings: { x: number; z: number; width: number; depth: nu
 function shaftGeometry() {
   const position: number[] = [];
   const ring = (half: number, y: number) => [[-half, y, -half], [half, y, -half], [half, y, half], [-half, y, half]];
-  const shade = [0.96, 0.3, 0.02];
+  const shade = [0.94, 0.2, 0.015];
   const color: number[] = [];
   const rings = [ring(MOUTH / 2 + 0.03, 0.02), ring(SHAFT / 2, -0.42), ring(SHAFT / 2, -3.2)];
   for (let r = 0; r < 2; r++) {
@@ -196,11 +203,11 @@ export function buildBreadboard(): Group {
   const plastic = onBench(new MeshPhysicalMaterial({ map: face(), roughnessMap: surface, roughness: 0.95, bumpMap: surface, bumpScale: 0.3, specularIntensity: 0.8 }));
   const grain = speckle().clone();
   grain.repeat.set(0.06, 0.06);
-  const bare = onBench(new MeshStandardMaterial({ color: "#e6e1d3", roughness: 0.52, bumpMap: grain, bumpScale: 0.12 }));
+  const bare = onBench(new MeshStandardMaterial({ color: "#e0ddd3", roughness: 0.52, bumpMap: grain, bumpScale: 0.12 }));
   const dark = onBench(new MeshStandardMaterial({ color: "#c9c5ba", roughness: 0.7 }));
   const metal = onBench(new MeshStandardMaterial({ color: "#a8a294", metalness: 0.85, roughness: 0.34 }));
   // Little light finds its way down a hole.
-  const shaft = onBench(new MeshStandardMaterial({ color: "#e6e1d3", roughness: 0.5, vertexColors: true }));
+  const shaft = onBench(new MeshStandardMaterial({ color: "#e2dfd6", roughness: 0.5, vertexColors: true }));
 
   const cuts = [
     { z: 0, width: W - 6, depth: TRENCH, deep: 5 },

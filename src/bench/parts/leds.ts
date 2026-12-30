@@ -1,9 +1,10 @@
 // LEDs. The epoxy is clear, so what is inside is seen through a thick lens: each point of its surface follows its own bent ray to the lead frame.
 import {
-  AdditiveBlending, CanvasTexture, Color, FrontSide, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, MultiplyBlending,
+  AdditiveBlending, CanvasTexture, Color, ConeGeometry, FrontSide, Group, LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, MultiplyBlending, OneFactor,
   ShaderMaterial, Shape, Sprite, SpriteMaterial, Vector2, Vector3,
 } from "three";
 import { PITCH, type LedColor } from "../../circuit/catalog.ts";
+import { inTheAir } from "../lens.ts";
 import { CLEAR_LAYER, onBench } from "../light.ts";
 import { block, group, mesh, printOnto, raise, rod } from "../shapes.ts";
 import { KEY } from "../studio.ts";
@@ -13,10 +14,10 @@ import { LEG, tin, type Lamp, type PartModel } from "./common.ts";
 type Rgb = [number, number, number];
 /** How much light each millimetre of the epoxy takes out, and the light that the chip gives. */
 const LOOK: Record<LedColor | "clear", { absorbs: Rgb; light: Rgb }> = {
-  red: { absorbs: [0.012, 0.42, 0.44], light: [1, 0.035, 0.012] },
-  green: { absorbs: [0.4, 0.03, 0.36], light: [0.1, 1, 0.06] },
-  yellow: { absorbs: [0.012, 0.085, 0.62], light: [1, 0.5, 0.02] },
-  blue: { absorbs: [0.44, 0.2, 0.014], light: [0.03, 0.17, 1] },
+  red: { absorbs: [0.01, 0.42, 0.45], light: [1, 0.035, 0.012] },
+  green: { absorbs: [0.38, 0.025, 0.33], light: [0.1, 1, 0.06] },
+  yellow: { absorbs: [0.01, 0.075, 0.52], light: [1, 0.5, 0.02] },
+  blue: { absorbs: [0.42, 0.19, 0.012], light: [0.03, 0.17, 1] },
   clear: { absorbs: [0.022, 0.016, 0.02], light: [1, 1, 1] },
 };
 const CHIP_LIGHT: Rgb[] = [[1, 0.03, 0.012], [0.05, 1, 0.12], [0.03, 0.14, 1]];
@@ -64,19 +65,21 @@ const TRACE = /* glsl */ `
 ${VARYINGS}
 uniform vec3 absorbs; uniform vec3 glow[3]; uniform int chips; uniform float soot;
 const float DIE = ${DIE.toFixed(1)};
-float ledBox(vec3 p, vec3 half_) { vec3 q = abs(p) - half_; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0); }
+/** A box whose edges are as round as those of stamped and plated steel. */
+float ledBox(vec3 p, vec3 half_) { vec3 q = abs(p) - half_ + 0.07; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - 0.07; }
+/** Two shapes that flow into each other. */
+float ledJoin(float a, float b) { float k = max(0.12 - abs(a - b), 0.0) / 0.12; return min(a, b) - k * k * 0.03; }
 float ledLine(vec3 p, vec3 a, vec3 b, float r) { vec3 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)) - r; }
 vec3 ledDie(int i) { return chips == 1 ? vec3(0.0, DIE, 0.0) : vec3((float(i) - 1.0) * 0.42, DIE, i == 1 ? 0.16 : -0.1); }
 /** Distance to the lead frame (x), and what it is there: metal 0, chip 1 to 3, gold wire 4 (y). */
 vec2 ledFrame(vec3 p) {
   float d;
   if (chips == 1) {
-    // The cathode's wide anvil on the flat side, sloping towards the slim post of the anode.
-    float slope = p.x * 0.55 + (p.y - DIE) * 0.62;
-    d = max(ledBox(p - vec3(0.28, DIE - 1.35, 0.0), vec3(0.98, 1.05, 0.23)), -0.84 * (slope + 1.32));
-    d = min(d, ledBox(p - vec3(1.0, 0.9, 0.0), vec3(0.26, 2.0, 0.23)));
-    d = min(d, ledBox(p - vec3(-1.17, DIE - 1.6, 0.0), vec3(0.26, 1.62, 0.23)));
-    d = min(d, ledBox(p - vec3(-1.2, 0.9, 0.0), vec3(0.23, 1.8, 0.23)));
+    // The cathode's anvil on the flat side, sloping down to its leg, and the slim post of the anode with a small head for the bond wire.
+    float slope = (p.x - 0.1) * 0.62 + (p.y - DIE) * 0.55;
+    d = max(ledBox(p - vec3(0.2, DIE - 1.12, 0.0), vec3(0.8, 0.86, 0.17)), -(slope + 0.86));
+    d = ledJoin(d, ledBox(p - vec3(0.8, 0.9, 0.0), vec3(0.2, 2.1, 0.17)));
+    d = min(d, ledJoin(ledBox(p - vec3(-1.12, DIE - 0.42, 0.0), vec3(0.27, 0.36, 0.2)), ledBox(p - vec3(-1.19, 1.4, 0.0), vec3(0.2, 2.2, 0.17))));
   } else {
     d = ledBox(p - vec3(-0.35, DIE - 1.2, 0.0), vec3(0.85, 0.75, 0.2));
     for (int i = 0; i < 4; i++) {
@@ -110,58 +113,67 @@ vec3 ledRoom(vec3 way) {
 }
 struct LedSight { vec3 color; vec3 through; };
 LedSight ledLook() {
-  vec3 seen = normalize(ledAt - ledEye);
+  // The mesh has flat faces, and each would bend the light a little differently. So start on the round surface that it stands for.
+  vec3 at = ledAt;
   vec3 n = normalize(ledNormal);
+  if (at.y > 6.1) { n = normalize(at - vec3(0.0, 6.1, 0.0)); at = vec3(0.0, 6.1, 0.0) + n * 2.5; }
+  else if (at.y > 1.2) { n = vec3(normalize(at.xz), 0.0).xzy; at.xz = n.xz * 2.5; }
+  vec3 seen = normalize(at - ledEye);
   vec3 way = refract(seen, n, 1.0 / 1.54);
   // Where the ray leaves the epoxy again.
-  float wide = ledAt.y < 1.0 ? 2.9 : 2.5;
-  vec2 o = ledAt.xz; vec2 w = way.xz;
+  float wide = at.y < 1.0 ? 2.9 : 2.5;
+  vec2 o = at.xz; vec2 w = way.xz;
   float a = max(dot(w, w), 1e-6); float b = dot(o, w); float c = dot(o, o) - wide * wide;
   float far = (-b + sqrt(max(b * b - a * c, 0.0))) / a;
   vec3 out_ = vec3(-normalize(o + w * far + 1e-5), 0.0).xzy;
-  if (way.y < 0.0 && -ledAt.y / way.y < far) { far = -ledAt.y / way.y; out_ = vec3(0.0, 1.0, 0.0); }
-  if (ledAt.y + way.y * far > 6.1) {
-    vec3 m = ledAt - vec3(0.0, 6.1, 0.0);
+  if (way.y < 0.0 && -at.y / way.y < far) { far = -at.y / way.y; out_ = vec3(0.0, 1.0, 0.0); }
+  if (at.y + way.y * far > 6.1) {
+    vec3 m = at - vec3(0.0, 6.1, 0.0);
     float mb = dot(m, way);
     far = -mb + sqrt(max(mb * mb - dot(m, m) + 6.25, 0.0));
     out_ = -(m + way * far) / 2.5;
   }
+  // How close the ray passes by the frame, for a soft outline.
+  float miss = 1.0;
   float t = 0.0; vec2 hit = vec2(1.0, -1.0); bool found = false;
   for (int i = 0; i < 40; i++) {
-    hit = ledFrame(ledAt + way * t);
+    hit = ledFrame(at + way * t);
     if (hit.x < 0.012) { found = true; break; }
+    miss = min(miss, hit.x);
     t += hit.x;
     if (t > far) break;
   }
   LedSight sight;
+  // Resin is never quite clear: light from the room makes a faint mist in it, which softens what lies deep.
+  vec3 mist = exp(-absorbs * 3.6) * 0.26;
   vec3 lit = vec3(0.0);
   float path = found ? t : far;
   // The light that the ray passes: a hot core at each chip, and a little haze in the resin around it.
   vec3 total = vec3(0.0);
   for (int i = 0; i < chips; i++) {
-    vec3 off = ledDie(i) - ledAt;
+    vec3 off = ledDie(i) - at;
     float along = clamp(dot(off, way), 0.0, path);
     float gap = length(off - way * along);
-    lit += glow[i] * (1.5 * exp(-gap * gap * 11.0) + 0.3 * exp(-gap * gap * 1.3) + 0.055);
+    lit += glow[i] * (5.0 * exp(-gap * gap * 14.0) + 0.55 * exp(-gap * gap * 1.9) + 0.085 * exp(-gap * gap * 0.16));
     total += glow[i];
   }
   vec3 clear = exp(-absorbs * path);
   if (found) {
-    vec3 p = ledAt + way * t;
-    vec2 e = vec2(0.02, 0.0);
+    vec3 p = at + way * t;
+    vec2 e = vec2(0.04, 0.0);
     vec3 m = normalize(vec3(ledFrame(p + e.xyy).x - ledFrame(p - e.xyy).x, ledFrame(p + e.yxy).x - ledFrame(p - e.yxy).x, ledFrame(p + e.yyx).x - ledFrame(p - e.yyx).x));
-    // Stamped steel: fine lines along the strip, brighter where it faces the light.
-    float grain = 0.97 + 0.03 * sin(p.x * 52.0);
-    vec3 metal = hit.y > 3.5 ? vec3(0.95, 0.72, 0.36) : vec3(0.66, 0.66, 0.64) * grain;
-    vec3 color = metal * (0.62 * ledRoom(reflect(way, normalize(m + vec3(0.0, 0.12 * sin(p.y * 2.2 + 0.5), 0.0)))) + 0.55 * pow(max(dot(m, ledKey), 0.0), 2.0) + 0.06);
+    // Silver-plated steel: satin, so it takes light from all round and shows no sharp picture of the room.
+    vec3 metal = hit.y > 3.5 ? vec3(0.95, 0.72, 0.36) : vec3(0.8, 0.79, 0.76) * (0.98 + 0.02 * sin(p.y * 31.0));
+    float sky = 0.5 + 0.5 * dot(m, ledUp);
+    vec3 color = metal * (0.34 + 0.3 * sky + 0.22 * ledRoom(reflect(way, m)) + 0.5 * pow(max(dot(m, ledKey), 0.0), 1.5));
     // Metal further down sits in the shadow of what is above it.
-    color *= 0.45 + 0.55 * smoothstep(0.0, DIE, p.y);
+    color *= 0.6 + 0.4 * smoothstep(0.0, DIE, p.y);
     for (int i = 0; i < chips; i++) {
       vec3 to = ledDie(i) - p;
       color += metal * glow[i] * 0.42 * (0.35 + 0.65 * max(dot(m, normalize(to)), 0.0)) / (0.25 + dot(to, to) * 1.6);
       if (int(hit.y + 0.5) == i + 1) color = vec3(0.6, 0.58, 0.5) * (0.3 + 0.7 * max(m.y, 0.0)) + glow[i] * 3.4 + total * 0.4;
     }
-    sight.color = color * exp(-absorbs * (path + 1.6)) * (1.0 - 0.97 * soot) + lit * sqrt(clear);
+    sight.color = (mix(color * exp(-absorbs * (path * 1.3 + 2.4)), mist, 1.0 - exp(-0.09 * path))) * (1.0 - 0.97 * soot) + lit * sqrt(clear);
     sight.through = vec3(0.0);
   } else {
     vec3 leaves = refract(way, out_, 1.54);
@@ -170,10 +182,13 @@ LedSight ledLook() {
     float straight = dot(leaves, leaves) > 0.0 ? smoothstep(0.72, 0.99, dot(leaves, seen)) : 0.0;
     sight.color = room * clear * (0.7 - 0.45 * straight) + lit * sqrt(clear);
     sight.through = clear * straight * 0.6;
+    float edge = 1.0 - smoothstep(0.0, 0.08, miss);
+    sight.color = mix(mix(sight.color, mist, 1.0 - exp(-0.05 * path)), exp(-absorbs * 4.6) * 0.3 + lit * sqrt(clear), edge * 0.8);
+    sight.through *= (1.0 - edge) * exp(-0.05 * path);
   }
   // Smoke that the chip left in the resin, thickest around it.
   if (soot > 0.0) {
-    vec3 off = vec3(0.0, DIE + 0.3, 0.0) - ledAt;
+    vec3 off = vec3(0.0, DIE + 0.3, 0.0) - at;
     float gap = length(off - way * clamp(dot(off, way), 0.0, far));
     float dark = soot * clamp(1.15 * exp(-gap * gap * 0.22) + 0.6, 0.0, 1.0);
     vec3 brown = vec3(0.03, 0.016, 0.009);
@@ -218,7 +233,7 @@ const unseen = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 /** The soft glow that a camera sees around a light. */
 function buildShine(y: number): Sprite {
-  const shine = new Sprite(new SpriteMaterial({ map: halo(), blending: AdditiveBlending, depthWrite: false, transparent: true, color: 0 }));
+  const shine = new Sprite(inTheAir(new SpriteMaterial({ map: halo(), depthWrite: false, transparent: true, color: 0 }), OneFactor));
   shine.position.y = y;
   shine.layers.set(CLEAR_LAYER);
   shine.renderOrder = 4;
@@ -230,10 +245,13 @@ function buildShine(y: number): Sprite {
 function buildBulb(color: LedColor | "clear", names: string[]): { root: Group; lamps: Record<string, Lamp>; burn: () => void } {
   const { absorbs, light } = LOOK[color];
   const uniforms: Uniforms = { absorbs: { value: new Vector3(...absorbs) }, glow: { value: [0, 1, 2].map(() => new Color(0)) }, chips: { value: names.length }, soot: { value: 0 } };
-  const body = new Mesh(lens(), unseen);
-  body.castShadow = false;
   const core = mesh(block(2.6, 3.8, 0.8, 0.1), unseen as never, 0, 0.6);
   core.receiveShadow = false;
+  core.layers.set(CLEAR_LAYER);
+  // The lens is clear and stands on its legs, so the board below it is a little darker towards the middle, without an edge.
+  const body = new Mesh(new ConeGeometry(3.6, 3.4, 24), unseen);
+  body.position.y = 1.7 - FLANGE;
+  body.raycast = () => {};
   const root = group(core, body, buildEpoxy(uniforms));
   const lamps = Object.fromEntries(names.map((name, i): [string, Lamp] => {
     const rgb = names.length === 1 ? light : CHIP_LIGHT[i];
@@ -250,7 +268,7 @@ function buildBulb(color: LedColor | "clear", names: string[]): { root: Group; l
         uniforms.glow.value[i].setRGB(...rgb).multiplyScalar(kept * 9).addScalar(kept * 0.35);
         shine.visible = kept > 0.002;
         shine.scale.setScalar(13 + 24 * Math.min(1, kept));
-        shine.material.color.setRGB(...rgb).multiplyScalar(Math.min(0.8, kept * 0.85));
+        shine.material.color.setRGB(...rgb).multiplyScalar(Math.min(1.5, kept * 1.7));
       },
     };
     return [name, lamp];

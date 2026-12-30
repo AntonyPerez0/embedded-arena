@@ -1,9 +1,9 @@
-import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Group, MeshPhysicalMaterial, MeshStandardMaterial, Path, Shape, Vector3 } from "three";
+import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Group, MeshPhysicalMaterial, MeshStandardMaterial, Path, RepeatWrapping, Shape, Vector3 } from "three";
 import type { WireColor } from "../circuit/board.ts";
 import { PLUG, WIRE_RADIUS, type Pose, type Wire } from "../physics/wire.ts";
 import { onBench } from "./light.ts";
 import { block, group, mesh, outline, raise } from "./shapes.ts";
-import { speckle } from "./textures.ts";
+import { draw, randomFrom, speckle } from "./textures.ts";
 
 const COLORS: Record<WireColor, string> = {
   black: "#1b1b1c", brown: "#5d3420", red: "#b81d18", orange: "#dc5f12", yellow: "#e5b80f", green: "#23833a", blue: "#1c51a6", purple: "#643a93", grey: "#85878a", white: "#e4e3de",
@@ -12,16 +12,41 @@ const SIDES = 12;
 const PER_LINK = 3;
 
 // Nylon filled with glass fibre: black, with a fine sandy skin that is rubbed paler along the edges.
-const housing = onBench(new MeshStandardMaterial({ color: "#26262a", roughness: 0.62, bumpMap: plugGrain(), bumpScale: 0.35, vertexColors: true }));
+const housing = onBench(new MeshStandardMaterial({ color: "#ffffff", map: plugSkin(), roughness: 0.58, bumpMap: plugGrain(), bumpScale: 0.55, vertexColors: true }));
 const metal = onBench(new MeshStandardMaterial({ color: "#d2b377", metalness: 1, roughness: 0.3 }));
 const inside = onBench(new MeshStandardMaterial({ color: "#c2b38a", metalness: 0.9, roughness: 0.36 }));
 const shade = onBench(new MeshStandardMaterial({ color: "#060607", roughness: 0.9 }));
 
+/** The sandy face that a spark-eroded mould gives. The housing's texture coordinates are in millimetres. */
 function plugGrain() {
   const grain = speckle().clone();
-  // The housing's texture coordinates are in millimetres.
-  grain.repeat.set(1 / 7, 1 / 7);
+  grain.repeat.set(1 / 10, 1 / 10);
   return grain;
+}
+
+/** Its colour: pale specks of glass fibre and dust, and fine scratches along the way that it goes in and out. */
+function plugSkin() {
+  const random = randomFrom(77);
+  const skin = draw(512, 512, (g) => {
+    g.fillStyle = "#2b2b2d";
+    g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 5200; i++) {
+      g.fillStyle = `rgba(${random() < 0.62 ? "196,194,188" : "0,0,0"},${random() ** 2 * 0.3})`;
+      g.fillRect(random() * 512, random() * 512, 1 + random() * 2.4, 1 + random() * 2.4);
+    }
+    for (let i = 0; i < 90; i++) {
+      const [x, y] = [random() * 512, random() * 512];
+      g.strokeStyle = `rgba(190,188,182,${0.06 + random() * 0.2})`;
+      g.lineWidth = 0.8 + random();
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + (random() - 0.5) * 16, y + 14 + random() * 90);
+      g.stroke();
+    }
+  });
+  skin.wrapS = skin.wrapT = RepeatWrapping;
+  skin.repeat.set(1 / 15, 1 / 15);
+  return skin;
 }
 
 const plugShape = (() => {
@@ -37,7 +62,7 @@ const plugShape = (() => {
     const color = new Float32Array(position.count * 3);
     for (let i = 0; i < position.count; i++) {
       const flat = Math.max(Math.abs(normal.getX(i)), Math.abs(normal.getY(i)), Math.abs(normal.getZ(i)));
-      color.fill(flat < 0.95 ? 1.9 : 0.92 + 0.16 * Math.sin(position.getZ(i) * 1.7 + position.getX(i)), 3 * i, 3 * i + 3);
+      color.fill(flat < 0.95 ? 2.3 : 0.92 + 0.16 * Math.sin(position.getZ(i) * 1.7 + position.getX(i)), 3 * i, 3 * i + 3);
     }
     made.setAttribute("color", new Float32BufferAttribute(color, 3));
     made.rotateX(Math.PI / 2);
@@ -63,14 +88,15 @@ function buildPlug(): Group {
     mesh(block(0.6, 6.2, 0.6, 0.12, 0.05), metal, 0, -6),
   );
 }
-const housingPlain = onBench(new MeshStandardMaterial({ color: "#3a3a3e", roughness: 0.6 }));
+const housingPlain = onBench(new MeshStandardMaterial({ color: "#414145", roughness: 0.6 }));
 
 export type WireModel = { root: Group; plugs: [Group, Group]; update: (wire: Wire) => void };
 
-/** `ends` are what sits at both ends of the wire, standing on the tip. Without one it is a plug. */
-export function buildWire(color: string, wire: Wire, ends: [Group?, Group?] = []): WireModel {
+/** `ends` are what sits at both ends of the wire, standing on the tip. Without one it is a plug. A `rooted` wire has nothing at its second end: it goes on into the body that it belongs to. */
+export function buildWire(color: string, wire: Wire, ends: [Group?, Group?] = [], rooted = false): WireModel {
   const nodes = wire.points.length / 3 - 2;
-  const rings = (nodes - 1) * PER_LINK + 1;
+  const free = (nodes - 1) * PER_LINK + 1;
+  const rings = free + (rooted ? 1 : 0);
   const position = new Float32BufferAttribute(new Float32Array(rings * SIDES * 3), 3).setUsage(DynamicDrawUsage);
   const normal = new Float32BufferAttribute(new Float32Array(rings * SIDES * 3), 3).setUsage(DynamicDrawUsage);
   const index: number[] = [];
@@ -86,7 +112,7 @@ export function buildWire(color: string, wire: Wire, ends: [Group?, Group?] = []
   geometry.setAttribute("normal", normal);
   const insulation = mesh(geometry, onBench(new MeshPhysicalMaterial({ color: COLORS[color as WireColor] ?? color, roughness: 0.42, clearcoat: 0.15, clearcoatRoughness: 0.5 })));
   insulation.frustumCulled = false;
-  const plugs: [Group, Group] = [ends[0] ?? buildPlug(), ends[1] ?? buildPlug()];
+  const plugs: [Group, Group] = [ends[0] ?? buildPlug(), rooted ? new Group() : (ends[1] ?? buildPlug())];
   const root = group(insulation, ...plugs);
 
   const at = new Vector3();
@@ -116,8 +142,13 @@ export function buildWire(color: string, wire: Wire, ends: [Group?, Group?] = []
         const [k1, k2, k3] = [(p2 - p0) / 2, p0 - 2.5 * p1 + 2 * p2 - p3 / 2, (p3 - p0) / 2 + 1.5 * (p1 - p2)];
         return slope ? k1 + 2 * k2 * t + 3 * k3 * t * t : p1 + k1 * t + k2 * t * t + k3 * t * t * t;
       };
-      at.set(spline(0, false), spline(1, false), spline(2, false));
-      tangent.set(spline(0, true), spline(1, true), spline(2, true)).normalize();
+      if (r < free) {
+        at.set(spline(0, false), spline(1, false), spline(2, false));
+        tangent.set(spline(0, true), spline(1, true), spline(2, true)).normalize();
+      } else {
+        at.set(p(nodes + 1, 0), p(nodes + 1, 1), p(nodes + 1, 2));
+        tangent.set(p(nodes + 1, 0) - p(nodes, 0), p(nodes + 1, 1) - p(nodes, 1), p(nodes + 1, 2) - p(nodes, 2)).normalize();
+      }
       // Carry the ring along without twisting it.
       across.addScaledVector(tangent, -across.dot(tangent));
       if (across.lengthSq() < 1e-4) across.set(0, 0, 1).addScaledVector(tangent, -tangent.z);
