@@ -1,0 +1,51 @@
+id: powerpoint
+title: PowerPoint
+summary: Make a design-review deck from one slide of raw notes.
+file: {kind: pptx, starter: design-review.pptx}
+tasks:
+  - id: powerpoint-slides
+    title: From notes to slides
+    lesson: |
+      In a **design review** a team shows what it is building, and others look for what is wrong before it becomes expensive. The deck has one job: to help the people in the room decide.
+
+      The starter file has a title slide and one slide with all the notes in a single box. A common order for a review is: what is required, how we solve it, what we measured, what could go wrong, and what we need decided.
+
+      One slide makes one point. A few short lines are enough, because people cannot read and listen at the same time.
+
+      Use a **layout** such as Title and Content for each slide, and type the title into its **title placeholder**, not into a text box. The outline, the slide sorter and screen readers take the slide's name from there. When someone says "go back to the risks", you find the slide at once.
+    steps:
+      - "Make five slides after the title slide, in this order: **Requirements**, **Design**, **Test results**, **Risks**, **Decisions**. A title may say more, such as \"Test results: board C is weak\"."
+      - "Move the notes onto them. Keep every slide to 6 lines and 45 words."
+      - "Delete the slide with the raw notes."
+    hints:
+      - "Home, New Slide shows the layouts. Take Title and Content."
+      - "Cut the lines from the raw slide and paste them with Keep Text Only, so that they take the look of the new slide."
+      - "If a title is reported as ordinary text, the slide has a layout without a title. Choose Home, Layout, Title and Content, and move the text up."
+    checks:
+      - {name: "Five slides with the right titles, in order", check: slides, titles: [Requirements, Design, Test results, Risks, Decisions]}
+      - {name: No slide has too much on it, check: short, lines: 6, words: 45}
+  - id: powerpoint-evidence
+    title: Show the evidence
+    lesson: |
+      Pictures and charts carry a review. "Board C falls below the limit" is a claim, and a chart of the measured voltages is **evidence**.
+
+      Every picture and every chart needs **alternative text**: one sentence that says what a person would learn from seeing it. A screen reader reads it out. "Chart" says nothing. "Output voltage against load: board C drops below the limit at 60 °C" does. A table needs none, because its cells are read out.
+
+      **Slide numbers** cost nothing, and in the discussion everyone says "on slide 4".
+
+      The **notes** below a slide are for what you will say. They keep the slide short, and whoever reads the deck later finds the reasons there.
+    steps:
+      - "Put the block diagram from the raw notes on the slide **Design**. If it is gone, take it from the starter file."
+      - "Put a chart or a table with measured values on the slide **Test results**. You can paste your chart from the Excel tasks."
+      - "Give the picture and the chart alternative text."
+      - "Show the slide number on every slide after the first."
+      - "Write notes of at least 15 words for **Test results** and for **Decisions**."
+    hints:
+      - "Right-click the picture or the chart and choose View Alt Text."
+      - "Insert, Slide Number opens a window. Tick Slide number and Don't show on title slide, then Apply to All."
+      - "If the notes are hidden, click Notes at the bottom of the window."
+    checks:
+      - {name: "Design shows the block diagram, with a description", check: shows, slide: Design, figures: [picture, diagram]}
+      - {name: "Test results shows measured values, with a description", check: shows, slide: Test results, figures: [chart, table, picture]}
+      - {name: The slides have numbers, check: slideNumbers}
+      - {name: Test results and Decisions have notes, check: notes, slides: [Test results, Decisions], words: 15}

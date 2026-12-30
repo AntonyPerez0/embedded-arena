@@ -1312,3 +1312,46 @@ details[open] > summary.debug-row::before { content: "▾"; }
   .with-lesson.no-code .bench-left { grid-row: 2; grid-column: 2; }
   .with-lesson.no-code .bench-scene { flex: none; height: 56vh; }
 }
+
+/* ---------- office */
+.office-work { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.9rem; }
+/* Without this the font draws >= as one sign, and a learner could not see what to type. */
+.office-task code, .sheet-line input { font-variant-ligatures: none; }
+.office-work .task-card, .office-work .actions, .office-work .hints, .office-work .step-nav { margin: 0; }
+.office-work .step-nav { flex-wrap: wrap; }
+.office-work .task-body li { margin: 0.35rem 0; }
+.office-work .step-nav .btn { white-space: normal; text-align: left; }
+.office-work .hint-list { margin-bottom: 0.6rem; }
+.office-work .hint-list:empty { margin: 0; }
+.office-work .hint-list p { margin: 0; }
+.office-file { display: grid; gap: 0.75rem; justify-items: start; }
+.office-drop { position: relative; width: 100%; display: grid; justify-items: center; gap: 0.3rem; padding: 1.75rem 1rem; text-align: center; border: 2px dashed var(--line-strong); border-radius: var(--radius); background: var(--panel); cursor: pointer; overflow-wrap: anywhere; transition: border-color 0.15s, background 0.15s; }
+.office-drop > .icon { width: 1.7rem; height: 1.7rem; color: var(--accent-fg); }
+.office-drop:hover, .office-drop-over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.office-drop:focus-within { outline: 2px solid var(--accent2); outline-offset: 2px; }
+.office-result:empty { display: none; }
+.office-result .tests { margin: 0; }
+.office-result .tests ul { margin: 0.25rem 0 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
+.office-result .tests ul li { display: list-item; padding: 0; border: 0; background: none; }
+.office-result .t-body { overflow-wrap: anywhere; font-size: 0.92rem; }
+.office-result .t-body p { margin: 0.25rem 0 0; }
+.office-result .t-fail { border-color: var(--fail-line); }
+.office-result > .banner:last-child { margin: 0; }
+.sheet { border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
+.sheet-line { display: flex; align-items: stretch; gap: 0.5rem; padding: 0.5rem; background: var(--panel2); border-bottom: 1px solid var(--line); }
+.sheet-at { flex: none; min-width: 2.8rem; display: grid; place-items: center; font-family: var(--mono); font-size: 0.85rem; font-weight: 600; color: var(--accent-fg); }
+.sheet-line input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 0.9rem; padding: 0.4rem 0.6rem; color: var(--text); background: var(--code-bg); border: 1px solid var(--line-strong); border-radius: 7px; }
+.sheet-problem { margin: 0; padding: 0.35rem 0.75rem; font-size: 0.85rem; color: var(--fail-fg); background: var(--fail-bg); border-bottom: 1px solid var(--fail-line); }
+.sheet-problem:empty { display: none; }
+.sheet-scroll { overflow-x: auto; }
+.sheet table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.9rem; font-variant-numeric: tabular-nums; user-select: none; }
+.sheet th, .sheet td { height: 1.95rem; padding: 0.2rem 0.6rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.sheet thead th, .sheet thead td, .sheet tbody th { background: var(--panel2); color: var(--muted); font-size: 0.78rem; font-weight: 600; text-align: center; }
+.sheet tbody th, .sheet thead td { position: sticky; left: 0; z-index: 1; width: 2.2rem; min-width: 2.2rem; padding: 0.2rem; }
+.sheet .sheet-here { color: var(--accent-fg); background: color-mix(in srgb, var(--accent) 14%, var(--panel2)); }
+.sheet [role="gridcell"] { min-width: 5rem; max-width: 14rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: cell; }
+.sheet [aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+.sheet [role="gridcell"]:focus-visible { box-shadow: inset 0 0 0 3px var(--accent2); }
+.sheet .sheet-number { text-align: right; }
+.sheet .sheet-truth { text-align: center; }
+.sheet .sheet-error { color: var(--bad); font-weight: 600; }

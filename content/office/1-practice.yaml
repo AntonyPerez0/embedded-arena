@@ -1,0 +1,165 @@
+id: practice
+title: Spreadsheet practice
+summary: Five short exercises on formulas, in a small spreadsheet on the page. Nothing to install.
+tasks:
+  - id: sheet-first-formula
+    title: A first formula
+    lesson: |
+      A spreadsheet is a grid of **cells**. Columns have letters and rows have numbers, so the cell in column B and row 3 is `B3`.
+
+      A cell holds a value that you type, or a **formula** that works one out. A formula starts with `=`. It names cells instead of repeating their numbers, so its result follows when a cell changes:
+
+      | You type | You get |
+      |---|---|
+      | `=B2+B3` | the sum of two cells |
+      | `=AVERAGE(B2:B6)` | the average of a **range**: every cell from B2 to B6 |
+      | `=MAX(B2:B6)` | the largest value in that range |
+
+      `AVERAGE` and `MAX` are **functions**. The text between the brackets says what they work on.
+    steps:
+      - "In `B8`, work out the average of the five readings."
+      - "In `B9`, work out the spread: the largest reading minus the smallest."
+      - "Then change a reading and watch both results follow."
+    hints:
+      - "Select B8, type `=AVERAGE(` and then the range that holds the readings, and close the bracket."
+      - "The spread needs two functions in one formula: MAX of the range, minus MIN of the same range."
+      - "`=AVERAGE(B2:B6)` and `=MAX(B2:B6)-MIN(B2:B6)`"
+    sheet:
+      - [Reading, Volts]
+      - ["1", "3.31"]
+      - ["2", "3.29"]
+      - ["3", "3.30"]
+      - ["4", "3.27"]
+      - ["5", "3.32"]
+      - []
+      - [Average]
+      - [Spread]
+    checks:
+      - {name: "B8: the average", check: formula, at: B8, model: "AVERAGE(B2:B6)", uses: [AVERAGE], what: the average of the readings}
+      - {name: "B9: the spread", check: formula, at: B9, model: "MAX(B2:B6)-MIN(B2:B6)", uses: [MAX, MIN], what: the largest reading minus the smallest}
+  - id: sheet-fill-down
+    title: Fill down, and hold a cell with $
+    lesson: |
+      The Pico's analog input gives a number from 0 to 4095. To turn it into volts, multiply by the reference voltage and divide by 4096.
+
+      You write such a formula once and **fill it down**. The copy in the next row reads the next row: `A5` becomes `A6`. That is called a **relative** reference.
+
+      The reference voltage stands in one cell only, so that part must not move. A `$` holds it: `$B$1` stays `$B$1` in every copy. That is an **absolute** reference.
+
+      Keep constants like this one in a cell with a name beside it. When the reference turns out to be 3.28 V, you change one cell and not twenty formulas.
+    steps:
+      - "In `B4`, turn the count in `A4` into volts with the reference in `B1`."
+      - "Fill the formula down to `B8`: select `B4`, then press **Fill down** four times."
+    hints:
+      - "Without the $, the copy in B5 multiplies by B2, which is empty, and gives 0."
+      - "In Excel you drag the small square at the corner of the cell, or press Ctrl+D."
+      - "`=A4*$B$1/4096`"
+    sheet:
+      - [Reference V, "3.3"]
+      - []
+      - [Count, Volts]
+      - ["512"]
+      - ["1024"]
+      - ["2048"]
+      - ["3000"]
+      - ["4095"]
+    checks:
+      - {name: "B4 to B8: volts for every count", check: formula, at: "B4:B8", model: "A4*$B$1/4096", what: the voltage of the count beside it}
+  - id: sheet-if
+    title: Pass or fail with IF
+    lesson: |
+      `IF` chooses between two results:
+
+      ```
+      =IF(test, result when true, result when false)
+      ```
+
+      The test compares values with `=`, `<>` (not equal), `<`, `>`, `<=` or `>=`. Text goes in double quotes.
+
+      When two things have to be true, put them in `AND`: `AND(B2>=3.2, B2<=3.4)` is TRUE inside the band, with both ends counted.
+
+      Read a limit exactly. "At least 3.2 V" lets 3.2 pass, so the test is `>=` and not `>`. Two of the readings here are exactly on a limit.
+    steps:
+      - "A reading passes when it is at least the lower limit in `E1` and at most the upper limit in `E2`."
+      - "In `C2` to `C7`, write `PASS` or `FAIL` for each reading."
+    hints:
+      - "The limits stand in one place, so hold them with $: `$E$1` and `$E$2`."
+      - "The test is `AND(B2>=$E$1,B2<=$E$2)`."
+      - "`=IF(AND(B2>=$E$1,B2<=$E$2),\"PASS\",\"FAIL\")`, then fill down."
+    sheet:
+      - [Unit, Volts, Result, Lower limit, "3.2"]
+      - [A, "3.31", "", Upper limit, "3.4"]
+      - [B, "3.2"]
+      - [C, "3.19"]
+      - [D, "3.4"]
+      - [E, "3.41"]
+      - [F, "3.28"]
+    checks:
+      - {name: "C2 to C7: PASS or FAIL", check: formula, at: "C2:C7", model: 'IF(AND(B2>=$E$1,B2<=$E$2),"PASS","FAIL")', uses: [IF, IFS], what: "PASS or FAIL"}
+  - id: sheet-lookup
+    title: Look a value up
+    lesson: |
+      A **lookup** finds a row by its key and takes a value from it, as you do with a parts list.
+
+      ```
+      =VLOOKUP(what, table, column number, FALSE)
+      =XLOOKUP(what, keys, results)
+      ```
+
+      `VLOOKUP` looks in the first column of the table. `FALSE` asks for an exact match. Leave it out and Excel takes the nearest smaller key in a list that it believes is sorted: a wrong value, and no error.
+
+      `XLOOKUP` is newer. It looks for an exact match unless you say otherwise, and the keys may stand on either side of the results.
+
+      When the key is not in the table, the result is `#N/A`. That is useful: it shows that a part is missing.
+    steps:
+      - "The parts list is in `E2:F6`. In `B2` to `B5`, look up the price of each part."
+      - "In `B7`, add the four prices up."
+    hints:
+      - "Hold the table with $, or it moves when you fill down."
+      - "The price is the second column of the table."
+      - "`=VLOOKUP(A2,$E$2:$F$6,2,FALSE)` or `=XLOOKUP(A2,$E$2:$E$6,$F$2:$F$6)`, and `=SUM(B2:B5)`"
+    sheet:
+      - [Needed, Price, "", "", Part, Price]
+      - [TMP102, "", "", "", Pico, "4"]
+      - [Pico, "", "", "", SSD1306, "3.5"]
+      - [Buzzer, "", "", "", ADXL345, "2.8"]
+      - [SSD1306, "", "", "", TMP102, "1.9"]
+      - ["", "", "", "", Buzzer, "0.6"]
+      - [Total]
+    checks:
+      - {name: "B2 to B5: the prices", check: formula, at: "B2:B5", model: "VLOOKUP(A2,$E$2:$F$6,2,FALSE)", uses: [XLOOKUP, VLOOKUP, INDEX], what: the price of the part beside it}
+      - {name: "B7: the total", check: formula, at: B7, model: "SUM(B2:B5)", uses: [SUM], what: the four prices together}
+  - id: sheet-conditions
+    title: Count and average with a condition
+    lesson: |
+      These functions work only on the rows that you ask for:
+
+      | Formula | Result |
+      |---|---|
+      | `=COUNTIF(B2:B9,"FAIL")` | how many cells say FAIL |
+      | `=COUNTIF(C2:C9,">40")` | how many cells are above 40 |
+      | `=AVERAGEIF(A2:A9,"Rev B",C2:C9)` | the average of column C where column A says Rev B |
+
+      A comparison stands in quotes. To compare with a cell, join the two with `&`: `">"&F1`.
+
+      The ranges must have the same rows. If one starts in row 1 and the other in row 2, every value is paired with its neighbour, and nothing warns you.
+    steps:
+      - "In `F2` and `F3`, count the boards of each revision that fail."
+      - "In `G2` and `G3`, work out the average time of each revision. The name of the revision stands in column E."
+    hints:
+      - "Counting with two conditions is `COUNTIFS(range, condition, range, condition)`."
+      - "Use the cell `E2` as the condition, so that you can fill the formula down."
+      - "`=COUNTIFS($A$2:$A$9,E2,$B$2:$B$9,\"FAIL\")` and `=AVERAGEIF($A$2:$A$9,E2,$C$2:$C$9)`"
+    sheet:
+      - [Revision, Result, Test s, "", Revision, Failed, Average s]
+      - [Rev A, PASS, "41", "", Rev A]
+      - [Rev A, FAIL, "58", "", Rev B]
+      - [Rev B, PASS, "39"]
+      - [Rev A, FAIL, "61"]
+      - [Rev B, PASS, "40"]
+      - [Rev B, FAIL, "52"]
+      - [Rev A, PASS, "43"]
+      - [Rev B, PASS, "38"]
+    checks:
+      - {name: "F2 and F3: how many fail", check: formula, at: "F2:F3", model: 'COUNTIFS($A$2:$A$9,E2,$B$2:$B$9,"FAIL")', uses: [COUNTIFS, SUMPRODUCT], what: how many boards of the revision fail}
+      - {name: "G2 and G3: the average time", check: formula, at: "G2:G3", model: "AVERAGEIF($A$2:$A$9,E2,$C$2:$C$9)", uses: [AVERAGEIF, AVERAGEIFS], what: the average time of the revision}

@@ -1,0 +1,75 @@
+id: word
+title: Word
+summary: Turn a requirements document with typed numbers into one that numbers, lists and tracks itself.
+file: {kind: docx, starter: requirements.docx}
+tasks:
+  - id: word-headings
+    title: Styles and numbered headings
+    lesson: |
+      The starter file is a requirements document for a temperature logger. It looks tidy, but its headings are ordinary text, made large and bold by hand, with typed numbers. Word does not know that they are headings.
+
+      A **style** is a name for how a paragraph looks and what it is. With **Heading 1** for chapters and **Heading 2** for the sections in them, Word can number the headings, build a table of contents, and show the outline in the navigation pane. A screen reader can jump from one to the next.
+
+      The numbers come from a **multilevel list** that is tied to the heading styles. Insert a chapter in the middle, and every number after it moves up by itself. In a requirements document that matters: other documents point to "3.2", and typed numbers go wrong sooner or later.
+
+      To change how all headings look, change the style once: right-click it and choose Modify.
+    steps:
+      - "Give the first line the style **Title**."
+      - "Give the five chapters the style **Heading 1**: Introduction, System overview, Requirements, Interfaces, Verification."
+      - "Give the five sections the style **Heading 2**: Purpose, Terms, Measuring, Alarm, Storage."
+      - "Number the headings with a multilevel list, and delete the numbers that were typed."
+    hints:
+      - "The styles are on the Home tab. Click into the line and press Ctrl+Alt+1 for Heading 1, or Ctrl+Alt+2 for Heading 2."
+      - "Click into a Heading 1. Then choose Home, Multilevel List, and in the list library the one that shows \"1 Heading 1, 1.1 Heading 2\"."
+      - "In LibreOffice: Tools, Heading Numbering. Choose the number 1, 2, 3 for level 1 and level 2, and show 2 sublevels on level 2."
+      - "If a line shows \"1 1. Introduction\", the first number is Word's. Delete the second one."
+    checks:
+      - {name: Title and headings have their styles, check: headings, title: "Temperature logger: software requirements", one: [Introduction, System overview, Requirements, Interfaces, Verification], two: [Purpose, Terms, Measuring, Alarm, Storage]}
+      - {name: The headings number themselves, check: numbers}
+  - id: word-contents
+    title: A table of contents, and captions
+    lesson: |
+      Once the headings have styles, Word makes the **table of contents** from them: **References**, **Table of Contents**. It is a **field**: text that Word works out. It does not change while you type. Update it before you send the document: click it and choose **Update Table**, or press F9.
+
+      A **caption** gives a table or a picture a number and says what it shows. Use **References**, **Insert Caption**, and never type "Table 1" yourself. Word counts the captions, so the numbers stay right when you add a table before this one. You can also refer to one in the text with **Cross-reference**.
+
+      By custom the caption stands above a table and below a figure. Make it say something: "Table 1: Pins of the controller" helps a reader who only leafs through, and "Table 1" does not.
+    steps:
+      - "Go on with your file: the headings need their styles."
+      - "Insert a table of contents below the title. Choose an automatic one."
+      - "Give the picture a caption with the label **Figure** that says what it shows."
+      - "Give the table in the chapter Interfaces a caption with the label **Table**."
+      - "Update the table of contents, then save."
+    hints:
+      - "Right-click the picture and choose Insert Caption. For the table, click the small cross at its corner first."
+      - "A caption can be \"Figure 1: Parts of the temperature logger\"."
+      - "In LibreOffice: Insert, Table of Contents and Index, and right-click, Insert Caption."
+    checks:
+      - {name: The table of contents lists every heading, check: contents}
+      - {name: The table and the picture have captions, check: captions}
+  - id: word-changes
+    title: Propose changes that a reviewer can see
+    lesson: |
+      Others have already read a requirements document. When you change it, they want to see what is new, and decide. **Track Changes** on the **Review** tab keeps the old text and marks the new one, with your name and the time. A reviewer then accepts or rejects each change.
+
+      Switch it on **before** you type. Word cannot track what you did without it.
+
+      The document has two weak requirements:
+
+      - **REQ-4** says "quickly". Nobody can test that: one person thinks of a second, another of a minute. A requirement needs a number.
+      - **REQ-7** says the same as REQ-1 in other words. Two versions of one requirement drift apart: some day one is changed and the other is not.
+
+      A number is not used again after its requirement is deleted, because tests and reports still point to it.
+    steps:
+      - "Switch on **Track Changes** on the Review tab."
+      - "In **REQ-4**, replace \"quickly\" with \"within 2 seconds\"."
+      - "Delete **REQ-7**, the whole paragraph."
+      - "Leave the other requirements as they are, and save **without** accepting the changes."
+    hints:
+      - "Ctrl+Shift+E switches Track Changes on and off."
+      - "Deleted text stays in the document, struck through or shown in the margin. That is right: it goes when a reviewer accepts the change."
+      - "If the old word is gone without a mark, press Ctrl+Z, switch Track Changes on, and do it again."
+    checks:
+      - {name: "REQ-4 has a time that can be tested, as a tracked change", check: changed, paragraph: REQ-4, from: quickly, to: within 2 seconds}
+      - {name: "REQ-7 is deleted, as a tracked change", check: deleted, paragraph: REQ-7}
+      - {name: The other requirements are unchanged, check: kept, starts: REQ-, except: [REQ-4, REQ-7]}

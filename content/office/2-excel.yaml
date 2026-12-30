@@ -1,0 +1,111 @@
+id: excel
+title: Excel
+summary: Analyse the log of a temperature test, from raw readings to a chart that a colleague can read.
+file: {kind: xlsx, starter: test-log.xlsx}
+tasks:
+  - id: excel-formulas
+    title: Sum up a test log
+    lesson: |
+      The starter file has 120 readings of a 3.3 V regulator: four boards, five temperatures, six loads. The readings are made up, but the shape of the file is what a test bench gives you. It has three sheets: **Log** with the readings, **Limits**, and **Summary** with empty yellow cells.
+
+      A formula reads another sheet when you put the sheet's name and `!` before the range: `=AVERAGE(Log!E2:E121)`.
+
+      Two rules make a summary that others can trust:
+
+      - **Never type a result.** A typed number looks the same and stays the same when a reading is corrected.
+      - **Never change the raw data.** Work it out beside the data, so that anyone can follow the way back.
+
+      `AVERAGEIF(where to look, what to look for, what to average)` takes only some rows. Set the number of digits with the cell's **number format**, not by rounding: the cell shows 3.27 and goes on with the exact value.
+    steps:
+      - "On the sheet **Summary**, fill in `B3` to `B7` with formulas that read the sheet **Log**. `B8` belongs to the next task."
+      - "In `E4` to `E9`, work out the average output voltage at each load. Write one formula and fill it down."
+      - "Save the file and drop it below."
+    hints:
+      - "Click into the cell, type `=AVERAGE(`, then click the sheet Log and drag over the readings. Excel writes the range for you."
+      - "Click the first reading and press Ctrl+Shift+Down to select the whole column."
+      - "For 60 °C: `=AVERAGEIF(Log!C2:C121,60,Log!E2:E121)`"
+      - "For the loads: `=AVERAGEIF(Log!$D$2:$D$121,D4,Log!$E$2:$E$121)`. The $ keeps the ranges in place, and D4 moves."
+    checks:
+      - {name: The readings are unchanged, check: data, sheet: Log, columns: "A:F"}
+      - {name: "Summary B3: number of readings", check: formula, at: "Summary!B3", model: "COUNT(Log!E2:E121)", uses: [COUNT, COUNTA, ROWS], what: the number of readings}
+      - {name: "Summary B4: average output", check: formula, at: "Summary!B4", model: "AVERAGE(Log!E2:E121)", uses: [AVERAGE, SUBTOTAL], what: the average of Vout}
+      - {name: "Summary B5: lowest output", check: formula, at: "Summary!B5", model: "MIN(Log!E2:E121)", uses: [MIN, SMALL, SUBTOTAL], what: the lowest Vout}
+      - {name: "Summary B6: highest ripple", check: formula, at: "Summary!B6", model: "MAX(Log!F2:F121)", uses: [MAX, LARGE, SUBTOTAL], what: the highest ripple}
+      - {name: "Summary B7: average output at 60 °C", check: formula, at: "Summary!B7", model: "AVERAGEIF(Log!C2:C121,60,Log!E2:E121)", uses: [AVERAGEIF, AVERAGEIFS, AVERAGE], what: the average of Vout at 60 °C}
+      - {name: "Summary E4 to E9: average output at each load", check: formula, at: "Summary!E4:E9", model: "AVERAGEIF(Log!$D$2:$D$121,D4,Log!$E$2:$E$121)", uses: [AVERAGEIF, AVERAGEIFS, AVERAGE], what: the average of Vout at the load beside it}
+  - id: excel-lookups
+    title: Judge every reading with a lookup
+    lesson: |
+      The more current a regulator gives, the further its voltage may fall. So there is no single limit: the sheet **Limits** has one for each load. A **lookup** fetches the right one for each reading.
+
+      ```
+      =VLOOKUP(D2, Limits!$A$2:$B$7, 2, FALSE)
+      =XLOOKUP(D2, Limits!$A$2:$A$7, Limits!$B$2:$B$7)
+      ```
+
+      Both mean: find the load of this row in the table, and give me the limit beside it. `FALSE` asks `VLOOKUP` for an exact match. Leave it out, and a load that is not in the table gets a neighbour's limit without a warning. `XLOOKUP` exists in Excel 2021 and later.
+
+      Then `IF` compares, and `COUNTIF` counts. With the limits in a table of their own, a new limit is one change in one place, and the whole log is judged again.
+    steps:
+      - "Go on with your file, or start from the starter file."
+      - "On the sheet **Log**, fetch the limit for each reading into column G, rows 2 to 121."
+      - "In column H, write `PASS` when the output is at least the limit, and `FAIL` when it is below."
+      - "On the sheet **Summary**, count the failures in `B8`."
+    hints:
+      - "Write both formulas in row 2, select G2 and H2, and double-click the small square at the corner. Excel fills them down to the end of the log."
+      - "If you see #N/A further down, the table has no $ and has moved away."
+      - "`=IF(E2>=G2,\"PASS\",\"FAIL\")`"
+      - "`=COUNTIF(Log!H2:H121,\"FAIL\")`"
+    checks:
+      - {name: The readings are unchanged, check: data, sheet: Log, columns: "A:F"}
+      - {name: "Log G2 to G121: the limit for each load", check: formula, at: "Log!G2:G121", model: "VLOOKUP(D2,Limits!$A$2:$B$7,2,FALSE)", uses: [VLOOKUP, XLOOKUP, INDEX, LOOKUP], what: the limit for the load in its row}
+      - {name: "Log H2 to H121: PASS or FAIL", check: formula, at: "Log!H2:H121", model: 'IF(E2>=VLOOKUP(D2,Limits!$A$2:$B$7,2,FALSE),"PASS","FAIL")', uses: [IF, IFS], what: "PASS or FAIL"}
+      - {name: "Summary B8: how many fail", check: formula, at: "Summary!B8", model: 'COUNTIF(Log!H2:H121,"FAIL")', uses: [COUNTIF, COUNTIFS, SUMPRODUCT], what: how many readings fail}
+  - id: excel-pivot
+    title: See the pattern with a pivot table
+    lesson: |
+      Some readings fail. Is it one board, one temperature, or chance? A **pivot table** answers that in a minute, without a formula. It groups the rows of a log by the fields that you choose, and shows one number for each group.
+
+      Click a cell in the log and choose **Insert**, **PivotTable**. Then drag the fields into four areas:
+
+      - **Rows**: one line for each value, such as each board
+      - **Columns**: one column for each value, such as each temperature
+      - **Values**: what is worked out. Excel begins with the sum. The sum of voltages means nothing here, so change it to the average.
+      - **Filters**: to look at a part of the log only
+
+      A pivot table keeps a copy of the data. After a change in the log, choose **Refresh**, or it goes on showing the old numbers.
+    steps:
+      - "Make a pivot table from the whole log, on a new sheet."
+      - "Put **Board** in Rows, **Temp °C** in Columns and **Vout V** in Values."
+      - "Change the value from the sum to the **average**."
+      - "Look at the table: which board falls away, and when?"
+    hints:
+      - "Click a single cell in the log before you insert the pivot table. Excel then takes the whole log by itself."
+      - "To change the sum: click the field in Values, choose Value Field Settings, then Average. In LibreOffice, double-click the field in the layout window."
+      - "Board C drops when it is hot. The other three hardly move."
+    checks:
+      - {name: The readings are unchanged, check: data, sheet: Log, columns: "A:F"}
+      - {name: "The pivot table: average Vout for each board and temperature", check: pivot, sheet: Log, rows: Board, columns: Temp °C, value: Vout V, by: average}
+  - id: excel-chart
+    title: Draw a chart that explains itself
+    lesson: |
+      A chart in a report is read without you beside it. It needs three texts:
+
+      - a **title** that says what is shown
+      - a title on the **horizontal axis**, with the unit
+      - a title on the **vertical axis**, with the unit
+
+      Without units, 3.2 can be volts, amperes or anything.
+
+      Choose the type by the data. Two measured quantities that belong together, such as load and voltage, make a **scatter** chart. It places each point by its value, so 500 mA stands far from 300 mA. A line chart puts the same distance between all points, whatever their values, which bends the curve. Bars are for things that you count or compare.
+    steps:
+      - "Go on with your file: the chart needs the averages in `Summary!E4:E9`."
+      - "Select `D3:E9` on the sheet **Summary** and insert a scatter chart."
+      - "Give the chart a title, and give both axes a title with the unit."
+    hints:
+      - "Click the chart, then Chart Design, Add Chart Element, Axis Titles. In LibreOffice: Insert, Titles, while the chart is being edited."
+      - "The horizontal axis shows the load in mA. The vertical one shows the output voltage in V."
+      - "For example: \"Output voltage falls with the load\", \"Load (mA)\", \"Average output (V)\"."
+    checks:
+      - {name: "Summary E4 to E9: average output at each load", check: formula, at: "Summary!E4:E9", model: "AVERAGEIF(Log!$D$2:$D$121,D4,Log!$E$2:$E$121)", uses: [AVERAGEIF, AVERAGEIFS, AVERAGE], what: the average of Vout at the load beside it}
+      - {name: "The chart: its data, its title and both axes", check: chart, kinds: [scatter], from: {x: "Summary!D4:D9", y: "Summary!E4:E9"}, x: [mA, milliamps, milliamperes], y: [V, volt, volts, Volt, Volts, mV]}

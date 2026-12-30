@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { withSite } from "./serve.mjs";
 
@@ -813,6 +814,110 @@ int main(void) {
     await press("Start over");
     await press("Delete and start over");
     await page.getByRole("button", { name: "Join the team" }).waitFor();
+  },
+  async "office: a phone fills in the spreadsheet, and hands in files that are judged without leaving the browser"(page, url) {
+    const result = page.getByRole("status", { name: "Result of the check" });
+    const look = async (where) => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), `${where} is wider than the phone`);
+      await accessible(page, where);
+    };
+    const sent = [];
+    page.on("request", (request) => (request.method() !== "GET" || request.postData()) && sent.push(request.url()));
+    const file = (name) => fileURLToPath(new URL(`../${name}`, import.meta.url));
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto(`${url}/`);
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("link", { name: "Office", exact: true }).click();
+    await page.getByRole("heading", { level: 1, name: "Office" }).waitFor();
+    await look("office");
+    await page.getByRole("link", { name: "Start: A first formula" }).click();
+    await page.getByRole("heading", { level: 1, name: "A first formula" }).waitFor();
+
+    // Only the keyboard: a wrong formula, what is wrong with it, and the right ones.
+    const cell = (name) => page.locator(`[data-cell="${name}"]`);
+    await cell("A1").focus();
+    for (const key of ["ArrowRight", ...Array(7).fill("ArrowDown")]) await page.keyboard.press(key);
+    await page.keyboard.type("=average(b2:b6");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowUp");
+    await page.getByText("A ( has no ) that closes it.").waitFor();
+    await look("a formula with a mistake");
+    await page.keyboard.press("F2");
+    await page.keyboard.type(")");
+    await page.keyboard.press("Enter");
+    assert.equal(await cell("B8").textContent(), "3.298");
+    await page.keyboard.type("=0.05");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await result.getByText("1 of 2 right.").waitFor();
+    await result.getByText("which does not use MAX or MIN.").waitFor();
+    await cell("B9").click();
+    await page.keyboard.type("=MAX(B2:B6)-MIN(B2:B6)");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await result.getByText("This task is done.").waitFor();
+    await look("a finished sheet");
+    // A changed reading is followed, and all of it is there after a reload.
+    await cell("B2").click();
+    await page.keyboard.type("4.31");
+    await page.keyboard.press("Enter");
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('[data-cell="B8"]')?.textContent === "3.498");
+    await page.getByRole("button", { name: "Start again" }).click();
+    assert.equal(await cell("B8").textContent(), "");
+
+    // A click writes a cell into the formula, a drag a range, and the copy below moves with it.
+    await page.getByRole("link", { name: "Next: Fill down, and hold a cell with $" }).click();
+    await cell("B4").click();
+    await page.keyboard.type("=SUM(");
+    const [from, to] = [await cell("A4").boundingBox(), await cell("A5").boundingBox()];
+    await page.mouse.move(from.x + 20, from.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 20, to.y + 10);
+    await page.mouse.up();
+    const line = page.getByRole("textbox", { name: "Content of B4" });
+    assert.equal(await line.inputValue(), "=SUM(A4:A5");
+    await line.fill("=A4*$B$1/4096");
+    await line.press("Enter");
+    await cell("B4").click();
+    for (let n = 0; n < 4; n++) await page.getByRole("button", { name: "Fill down" }).click();
+    assert.equal(await page.getByRole("textbox", { name: "Content of B8" }).inputValue(), "=A8*$B$1/4096");
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await result.getByText("This task is done.").waitFor();
+
+    // The starter file is a real one, and handing it in unchanged says what to do.
+    await page.emulateMedia({ colorScheme: "light" });
+    for (const [task, title, starter] of [["excel-lookups", "Judge every reading with a lookup", "test-log.xlsx"], ["word-changes", "Propose changes that a reviewer can see", "requirements.docx"], ["powerpoint-slides", "From notes to slides", "design-review.pptx"]]) {
+      await page.goto(`${url}/office/${task}/`);
+      await page.getByRole("heading", { level: 1, name: title }).waitFor();
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: `Download ${starter}` }).click()]);
+      assert.equal(download.suggestedFilename(), starter);
+      const own = page.getByLabel(/^Your (Excel|Word|PowerPoint) file$/);
+      await own.setInputFiles({ name: starter, mimeType: "", buffer: readFileSync(await download.path()) });
+      await result.getByRole("img", { name: "Not yet" }).first().waitFor();
+      await look(`${task} with the starter file`);
+      await own.setInputFiles(file("package.json"));
+      await result.getByText("This is not a").waitFor();
+      await own.setInputFiles(file(`test/office/good-${starter}`));
+      await result.getByText("This task is done.").waitFor();
+      await look(`${task}, done`);
+    }
+    // The same by dropping it.
+    await page.goto(`${url}/office/excel-chart/`);
+    const bytes = [...readFileSync(file("test/office/good-test-log.xlsx"))];
+    const dropped = await page.evaluateHandle((bytes) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], "mine.xlsx"));
+      return data;
+    }, bytes);
+    await page.getByText("Drop your .xlsx file here").dispatchEvent("drop", { dataTransfer: dropped });
+    await result.getByText("This task is done.").waitFor();
+    await page.getByText("Last file: mine.xlsx.").waitFor();
+    await page.getByRole("link", { name: "Office", exact: true }).first().click();
+    await page.getByRole("heading", { level: 1, name: "Office" }).waitFor();
+    assert.equal(await page.getByLabel("Done").count(), 6);
+    assert.deepEqual(sent, [], "nothing was sent anywhere");
   },
   async "bench parts: a knob, a sensor and a motor from the keyboard"(page, url) {
     await openFlat(page, url);

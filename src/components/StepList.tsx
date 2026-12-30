@@ -1,9 +1,8 @@
 import { Check } from "lucide-react";
-import type { Step } from "../content/schema.ts";
 import { Link } from "../lib/router";
 
-/** The steps of a module or the milestones of a project, with a tick at each that is done. */
-export function StepList({ steps, finished, to }: { steps: Step[]; finished: ReadonlySet<string>; to: string }) {
+/** The steps of a module, the milestones of a project or the tasks of the Office page, with a tick at each that is done. */
+export function StepList({ steps, finished, to }: { steps: { id: string; title: string }[]; finished: ReadonlySet<string>; to: string }) {
   return (
     <ol className="steplist">
       {steps.map((step, n) => (

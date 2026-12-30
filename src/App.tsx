@@ -17,12 +17,14 @@ const routes = [
   { path: "/projects/:step", page: lazyPage(() => import("./pages/Milestone")) },
   { path: "/deathmatch", page: lazyPage(() => import("./pages/Deathmatch")) },
   { path: "/sprint", page: lazyPage(() => import("./pages/Sprint")) },
+  { path: "/office", page: lazyPage(() => import("./pages/Office")) },
+  { path: "/office/:task", page: lazyPage(() => import("./pages/OfficeTask")) },
   { path: "/bench", page: lazyPage(() => import("./pages/Bench")) },
   { path: "*", page: lazyPage(() => import("./pages/NotFound")) },
 ];
 
 /** The main navigation. Add a page here once it exists. */
-const NAV: [to: string, label: string][] = [["/learn", "Learn"], ["/projects", "Projects"], ["/deathmatch", "Deathmatch"], ["/sprint", "Sprint"], ["/bench", "Bench"]];
+const NAV: [to: string, label: string][] = [["/learn", "Learn"], ["/projects", "Projects"], ["/deathmatch", "Deathmatch"], ["/sprint", "Sprint"], ["/office", "Office"], ["/bench", "Bench"]];
 
 /** On navigation: scroll to the top and move keyboard and screen-reader focus to the new page's heading. */
 function RouteChange() {
@@ -116,7 +118,7 @@ function Shell() {
           <ArenaFamily />
           <div className="footer-bottom">
             <p>Your progress stays in your browser.</p>
-            <p>Raspberry Pi is a trademark of Raspberry Pi Ltd. Embedded Arena is not affiliated with it.</p>
+            <p>Raspberry Pi is a trademark of Raspberry Pi Ltd. Excel, PowerPoint and Word are trademarks of Microsoft. Embedded Arena is not affiliated with either.</p>
           </div>
         </div>
       </footer>

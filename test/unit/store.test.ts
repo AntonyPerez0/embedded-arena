@@ -81,3 +81,19 @@ test("the choices of Sprint are kept beside the rest, up to the first damaged on
   expect(again.getState().sprint).toEqual([{ do: "join" }, { do: "refine", pick: 1 }]);
   expect((await open({ sprint: 3 })).store.getState().sprint).toEqual([]);
 });
+
+test("what was done on the Office page is kept, and what is damaged in it is dropped", async () => {
+  const { store, reload } = await open();
+  const { finish, keepSheet } = await import("../../src/state/office.ts");
+  expect(store.getState().office).toEqual({ done: [], sheets: {} });
+  store.patchOffice((office) => finish(finish(finish(office, "a"), "b"), "a"));
+  store.patchOffice((office) => keepSheet(keepSheet(office, "s", { A1: "=B1" }), "t", { B2: "" }));
+  const { store: again } = await reload();
+  expect(again.getState().office).toEqual({ done: ["a", "b"], sheets: { s: { A1: "=B1" }, t: { B2: "" } } });
+  again.patchOffice((office) => keepSheet(office, "s"));
+  expect(again.getState().office.sheets).toEqual({ t: { B2: "" } });
+
+  const saved = { done: ["a", 1, null], sheets: { s: { A1: "x", B2: 3, "?": "x", A0: "x", A100: "x", ZZ99: "y", AAA1: "x" }, t: null, u: ["x"], v: "x" } };
+  expect((await open({ office: saved })).store.getState().office).toEqual({ done: ["a"], sheets: { s: { A1: "x", ZZ99: "y" } } });
+  for (const office of [null, "x", [1], { done: "a", sheets: [["x"]] }, { sheets: null }]) expect((await open({ office })).store.getState().office).toEqual({ done: [], sheets: {} });
+});
