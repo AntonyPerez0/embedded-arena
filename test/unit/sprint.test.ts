@@ -53,6 +53,22 @@ describe("the project in content/", () => {
     expect([...good.kinds].sort()).toEqual(["defect", "moment", "review"]);
   });
 
+  test("the goal of sprint 1 needs the temperature measured and shown, and not only measured", () => {
+    /** Sprint 1 with all its stories planned, of which only some are ever pulled. */
+    const finishing = (...stories: string[]) => {
+      const choices = opening(REAL, { picks: REAL.sprints[0].stories.map(({ criteria }) => criteria.findIndex(({ good }) => good)) });
+      choices.push(...stories.map(pull));
+      for (;;) {
+        const game = after(REAL, ...choices);
+        if (game.phase === "retro") return { done: onBoard(game).filter(({ stage }) => stage === "done").map(({ id }) => id), goal: game.results[0].goal };
+        const question = asked(REAL, game);
+        choices.push(!question ? day() : pick(question.kind === "review" ? question.story.review!.lines[0] : question.options.findIndex(({ good }) => good)));
+      }
+    };
+    expect(finishing("read-sensor")).toEqual({ done: ["read-sensor"], goal: false });
+    expect(finishing("read-sensor", "show-temperature")).toEqual({ done: ["read-sensor", "show-temperature"], goal: true });
+  });
+
   test("bad decisions finish less, cost more time, and are named as the cause", () => {
     const { game } = playThrough(REAL, { good: false });
     expect(doneIn(game)).toBeLessThan(doneIn(good.game) / 1.5);

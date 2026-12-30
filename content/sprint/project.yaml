@@ -62,11 +62,12 @@ sprints:
             }
           fix: |2
                 int16_t counts = (int16_t)(raw[0] << 8 | raw[1]) >> 4;
-          why: The sensor's number has a sign, and `uint16_t` throws it away. At -1 °C the raw value is 0xFFF, and the box would show 255.9 °C. It works at room temperature, so only somebody who thinks of the cold sees it. A useful review comment names the line, what goes wrong and when, and leaves the author out of it.
+          why: The sensor's number has a sign, and `uint16_t` throws it away. At -1 °C the raw value is 0xFF0, and the box would show 255.0 °C. It works at room temperature, so only somebody who thinks of the cold sees it. A useful review comment names the line, what goes wrong and when, and leaves the author out of it.
       - id: show-temperature
         req: REQ-02
         title: Show the temperature on the display
         want: As a nurse, I want to see the temperature on the box, so that I need no computer.
+        must: true
         size: 5
         votes: { mara: 3, jonas: 5, priya: 5 }
         reason: "Mara: I have a display driver from the last project. Jonas: it was for another chip, so I would not count on it."
