@@ -58,7 +58,8 @@ const RIGHT = /\s*\/\/!$/;
 const REPLACED = /\s*\/\/-$/;
 const WRONG_ANSWERS = { min: 2, max: 4 };
 
-function readLines(marked: string, fix: string, where: string) {
+/** Code whose right lines and replaced lines carry marks, without the marks. */
+export function readLines(marked: string, fix: string, where: string) {
   const lines = marked.trimEnd().split("\n");
   const numbers = (mark: RegExp) => lines.flatMap((line, i) => (mark.test(line) ? [i + 1] : []));
   const right = numbers(RIGHT);

@@ -72,3 +72,12 @@ test("drills are kept beside the rest, and damaged ones are mended", async () =>
   expect(again.getState().drills).toEqual(drills);
   expect((await open({ drills: { cards: 3, best: "x" } })).store.getState().drills).toEqual({ cards: {}, best: 0 });
 });
+
+test("the choices of Sprint are kept beside the rest, up to the first damaged one", async () => {
+  const { store, reload } = await open();
+  expect(store.getState().sprint).toEqual([]);
+  store.update((s) => ({ ...s, sprint: [{ do: "join" }, { do: "refine", pick: 1 }] }));
+  const { store: again } = await reload();
+  expect(again.getState().sprint).toEqual([{ do: "join" }, { do: "refine", pick: 1 }]);
+  expect((await open({ sprint: 3 })).store.getState().sprint).toEqual([]);
+});

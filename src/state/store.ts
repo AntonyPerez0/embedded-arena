@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { emptyBoard, readBoard, type Board } from "../circuit/board.ts";
 import { EXAMPLE } from "../worker/example.ts";
 import { readSaved, type Drills } from "./drills.ts";
+import { readChoices, type Choice } from "./sprint.ts";
 import type { Challenge, Language, Step } from "../content/schema.ts";
 
 export type Theme = "system" | "dark" | "light";
@@ -19,12 +20,14 @@ export type State = {
   learn: Record<string, Work>;
   /** What Deathmatch remembers. */
   drills: Drills;
+  /** Every choice that the learner made in the simulated team of Sprint. `replay` in sprint.ts makes the sprints from them. */
+  sprint: Choice[];
 };
 /** `board` and `code` are as the learner left them. `hints` counts those that were revealed. */
 export type Work = { board?: Board; code?: string; done: boolean; hints: number };
 
 const KEY = "embedded-arena-v1";
-const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {}, drills: readSaved(undefined) });
+const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {}, drills: readSaved(undefined), sprint: [] });
 
 function readWork(saved: unknown): Work {
   const { board, code, done, hints } = (saved ?? {}) as Partial<Record<keyof Work, unknown>>;
@@ -43,7 +46,7 @@ function load(): State {
     const { board, code, language } = saved.bench ?? {};
     const bench = { board: readBoard(board), code: typeof code === "string" ? code : base.bench.code, language: language === "cpp" ? language : base.bench.language };
     const learn = Object.fromEntries(Object.entries(saved.learn ?? {}).map(([key, work]) => [key, readWork(work)]));
-    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench, learn, drills: readSaved(saved.drills) };
+    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench, learn, drills: readSaved(saved.drills), sprint: readChoices(saved.sprint) };
   } catch {
     return fresh();
   }

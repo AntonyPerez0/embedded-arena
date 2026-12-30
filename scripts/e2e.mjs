@@ -696,6 +696,124 @@ int main(void) {
       await page.getByRole("button", { name: "Leave" }).click();
     }
   },
+  async "sprint: a phone plays three sprints, and what it decides shows in the burndown, the log and the matrix"(page, url) {
+    const project = parse(readFileSync(new URL("../content/sprint/project.yaml", import.meta.url), "utf8"));
+    const heading = (name) => page.getByRole("heading", { level: 2, name }).waitFor();
+    const has = (name) => page.getByRole("heading", { level: 2, name }).isVisible();
+    const press = (name, exact = true) => page.getByRole("button", { name, exact }).click();
+    const checked = new Set();
+    /** Looks at each kind of scene once, for its width and with axe. */
+    const look = async (scene) => {
+      if (checked.has(scene)) return;
+      checked.add(scene);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), `${scene} is wider than the phone`);
+      await accessible(page, scene);
+    };
+    const goodOf = (options) => options.find(({ good }) => good).text;
+    const questions = project.sprints.flatMap(({ stories, moments }) => [...moments, ...stories.flatMap(({ defect }) => defect ?? [])]);
+    const met = new Set();
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`${url}/`);
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("link", { name: "Sprint" }).click();
+    await page.getByRole("heading", { level: 1, name: "Sprint" }).waitFor();
+    await look("the start");
+    await page.getByRole("button", { name: "Join the team" }).press("Enter");
+
+    for (const [n, sprint] of project.sprints.entries()) {
+      if (n === 1) await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+      const theme = n === 1 ? ", light" : "";
+      await heading("Refine: when is it finished?");
+      for (const [i, story] of sprint.stories.entries()) {
+        await page.getByText(`Story ${i + 1} of ${sprint.stories.length}`).waitFor();
+        // The first criterion of the first sprint is a bad one, and the log has to say so later.
+        await press(n === 0 && i === 0 ? story.criteria[0].text : goodOf(story.criteria));
+        await page.getByRole("heading", { level: 2, name: n === 0 && i === 0 ? "That has a price" : "A good choice" }).waitFor();
+        await look(`refining${theme}`);
+      }
+      await heading("Estimate: how big is it?");
+      for (const [i, story] of sprint.stories.entries()) {
+        await page.getByText(`Story ${i + 1} of ${sprint.stories.length}`).waitFor();
+        await page.getByRole("group", { name: "Your vote, in points" }).getByRole("button", { name: "2", exact: true }).click();
+        await page.getByRole("list", { name: "Votes" }).getByText("Priya").waitFor();
+        await page.getByRole("group", { name: "Estimate, in points" }).getByRole("button", { name: String(story.size), exact: true }).click();
+        await look(`an estimate${theme}`);
+        await press(`Write ${story.size} on the card`);
+      }
+      await heading("Plan: what fits?");
+      if (n === 0) {
+        await page.getByText("20 points", { exact: true }).waitFor();
+        const boxes = await page.getByRole("checkbox").all();
+        assert.ok(await boxes[0].isDisabled(), "what the goal needs is in the plan");
+        for (const box of boxes.slice(1)) await box.check();
+        await page.getByText("This is more than fits.").waitFor();
+        await boxes[3].uncheck();
+        await page.getByText("16 of about 20 points.").waitFor();
+      }
+      await page.getByRole("combobox", { name: "WIP limit" }).selectOption("3");
+      await look(`the plan${theme}`);
+      await press("Start the sprint");
+
+      while (!(await has("Retrospective: what do we change?"))) {
+        if (await has(/^Review: /)) {
+          met.add("review");
+          await look(`a review${theme}`);
+          const { review } = sprint.stories.find((story) => story.review);
+          const right = review.code.split("\n").findIndex((line) => line.endsWith("//!"));
+          await page.getByRole("button", { name: `Line ${right + 1} ` }).first().click();
+          await page.getByText("With the bug repaired:").waitFor();
+        } else if (await page.getByRole("group", { name: "What you do" }).isVisible()) {
+          met.add((await has(/^A defect: /)) ? "defect" : "moment");
+          await look(`a ${[...met].at(-1)}${theme}`);
+          const shown = await page.getByRole("group", { name: "What you do" }).getByRole("button").first().textContent();
+          await press(goodOf(questions.find(({ options }) => options[0].text === shown).options));
+          await heading("A good choice");
+        } else {
+          const pull = page.getByRole("button", { name: /^Pull / }).first();
+          if ((await pull.count()) && (await pull.isEnabled())) await pull.click();
+          else {
+            const work = page.getByRole("button", { name: /^(Test|Review|Build) it today/ }).last();
+            // Pressing the card that is already chosen would let go of it.
+            if ((await work.count()) && (await work.getAttribute("aria-pressed")) === "false") await work.click();
+            await look(`the board${theme}`);
+            const before = await page.getByRole("heading", { level: 2, name: /^Board, day/ }).textContent();
+            await page.getByRole("button", { name: /^Finish day/ }).press("Enter");
+            await page.waitForFunction((before) => ![...document.querySelectorAll("h2")].some((h) => h.textContent === before), before);
+          }
+        }
+      }
+      if (n === 0) {
+        // The bad criterion is traced to what it cost, and the state is still there after a reload.
+        const followed = page.getByRole("region", { name: "What followed from your decisions in sprint 1" });
+        await followed.getByText(`Refining "${sprint.stories[0].title}"`).waitFor();
+        const text = await followed.textContent();
+        await page.reload();
+        assert.equal(await followed.textContent(), text, "the same choices give the same sprint");
+        await page.getByRole("img", { name: /^Burndown of sprint 1\. 16 points at the start/ }).waitFor();
+        await page.getByText("As a table").click();
+        assert.equal(await page.getByRole("table").getByRole("row").count(), 12);
+      }
+      await look(`the retrospective${theme}`);
+      await press(project.habits[n].text);
+      await heading(sprint.lesson.title);
+      await look(`lesson ${n + 1}`);
+      await press(goodOf(sprint.lesson.options));
+    }
+    await heading("Three sprints are over");
+    assert.deepEqual([...met].sort(), ["defect", "moment", "review"]);
+    await page.getByRole("heading", { name: "The traceability matrix of your project" }).waitFor();
+    for (const summary of await page.locator("details.card > summary").all()) {
+      if (!(await summary.evaluate((node) => node.parentElement.open))) await summary.press("Enter");
+    }
+    await look("the end");
+    await press("Start over");
+    await press("Go on playing");
+    await press("Start over");
+    await press("Delete and start over");
+    await page.getByRole("button", { name: "Join the team" }).waitFor();
+  },
   async "bench parts: a knob, a sensor and a motor from the keyboard"(page, url) {
     await openFlat(page, url);
     const now = (id, pattern) => shows(page, `[data-now="${id}"]`, pattern);
