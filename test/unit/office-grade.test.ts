@@ -7,7 +7,7 @@ import { gradeFile, gradeSheet } from "../../src/grader/office.ts";
 import { inWords } from "../../src/grader/words.ts";
 import { checkChart, checkData, checkFormula, checkPivot } from "../../src/grader/workbook.ts";
 import type { Block, Paragraph, WordDocument } from "../../src/office/docx.ts";
-import { shift } from "../../src/office/formula.ts";
+import { functionsIn, shift, type Value } from "../../src/office/formula.ts";
 import { readDeck, type Deck, type Slide } from "../../src/office/pptx.ts";
 import { answer, calculate, cellsIn, type Chart, type Entries, type Pivot, type Workbook } from "../../src/office/sheet.ts";
 import { readWorkbook } from "../../src/office/xlsx.ts";
@@ -20,6 +20,16 @@ async function problems({ file, tasks }: OfficeUnit, own: Bytes) {
   const theirs = starter(file!.starter);
   const judged = await Promise.all(tasks.map((task) => gradeFile(task, file!.kind, own, theirs)));
   return Object.fromEntries(tasks.map(({ id }, i) => [id, judged[i].flatMap(({ problems }) => problems)]));
+}
+
+/** What the grader says when the cells of a check on the sheet Summary have this formula, filled down. `value` is for a formula that only Excel can work out. */
+function judgeSummary(book: Workbook, check: Of<"formula">, formula: string, value?: Value) {
+  const { cells } = book.sheets.find(({ name }) => name === "Summary")!;
+  for (const [i, cell] of cellsIn(check.at).entries()) {
+    const own = shift(formula, 0, i);
+    cells.set(cell, { formula: own, value: value ?? answer(book.sheets, "Summary", own) });
+  }
+  return checkFormula(book, check);
 }
 
 describe("whole files", () => {
@@ -47,18 +57,10 @@ describe("whole files", () => {
 
   test("the log is arranged so that a range that is a row short or has moved gives another result", async () => {
     const book = await readWorkbook(sample("good-test-log.xlsx"));
-    const summary = book.sheets.find(({ name }) => name === "Summary")!;
     const checks = unit("2-excel").tasks.slice(0, 2).flatMap((task) => task.checks).filter((check) => check.check === "formula").filter(({ at }) => at.startsWith("Summary!"));
     expect(checks).toHaveLength(7);
     /** What the grader says when the formula of the check reads these rows of the log. */
-    const judge = (check: Of<"formula">, top: number, bottom: number) => {
-      const wrong = check.model.replace(/(\$?[A-Z]\$?)2:(\$?[A-Z]\$?)121/g, `$1${top}:$2${bottom}`);
-      for (const [i, cell] of cellsIn(check.at).entries()) {
-        const formula = shift(wrong, 0, i);
-        summary.cells.set(cell, { formula, value: answer(book.sheets, "Summary", formula) });
-      }
-      return checkFormula(book, check);
-    };
+    const judge = (check: Of<"formula">, top: number, bottom: number) => judgeSummary(book, check, check.model.replace(/(\$?[A-Z]\$?)2:(\$?[A-Z]\$?)121/g, `$1${top}:$2${bottom}`));
     for (const check of checks) {
       expect(judge(check, 2, 121), check.name).toEqual([]);
       expect(judge(check, 2, 120), `${check.name}, one row short`).toHaveLength(1);
@@ -66,6 +68,28 @@ describe("whole files", () => {
       // The lowest and the highest value stand in one row, and that is the last: a range that loses only the first row still has them.
       if (!/^(MIN|MAX)/.test(check.model)) expect(judge(check, 3, 122), `${check.name}, moved down`).toHaveLength(1);
     }
+  });
+
+  test.each<[at: string, right: string, wrong: string[]]>([
+    ["B3", "COUNT(Log!E2:E121)", ["COUNT(Log!E2:E120)", "COUNT(Log!E2:F121)", "COUNT(Log!E2:E121)+1"]],
+    ["B4", "AVERAGE(Log!E2:E121)", ["AVERAGE(Log!F2:F121)", "AVERAGE(Log!E2:E120)", "AVERAGE(Log!E2:E121)+0.01"]],
+    ["B5", "MIN(Log!E2:E121)", ["MIN(Log!F2:F121)", "MIN(Log!E2:E120)", "MIN(Log!E2:E121)+0.01"]],
+    ["B6", "MAX(Log!F2:F121)", ["MAX(Log!E2:E121)", "MAX(Log!F2:F120)", "MAX(Log!F2:F121)+0.1"]],
+    ["B7", "AVERAGEIF(Log!C2:C121,60,Log!E2:E121)", ["AVERAGEIF(Log!C2:C121,60,Log!F2:F121)", "AVERAGEIF(Log!D2:D121,100,Log!E2:E121)", "AVERAGEIF(Log!C2:C121,60,Log!E2:E121)+0.01"]],
+    ["E4:E9", "AVERAGEIF(Log!$D$2:$D$121,D4,Log!$E$2:$E$121)", ["AVERAGEIF(Log!$D$2:$D$121,D4,Log!$F$2:$F$121)", "AVERAGEIF(Log!D2:D121,D4,Log!E2:E121)", "AVERAGEIF(Log!$D$2:$D$121,D4,Log!$E$2:$E$121)+0.01"]],
+  ])("Summary %s: a wrong range fails, and so does a typed number that is added", async (at, right, wrong) => {
+    const book = await readWorkbook(sample("good-test-log.xlsx"));
+    const check = unit("2-excel").tasks[0].checks.filter((check) => check.check === "formula").find((check) => check.at === `Summary!${at}`)!;
+    expect(judgeSummary(book, check, right)).toEqual([]);
+    for (const formula of wrong) expect(judgeSummary(book, check, formula), formula).toEqual([expect.stringContaining(", and it should be ")]);
+  });
+
+  test("a formula without the function that the step asks for fails, also when its result is right", async () => {
+    const book = await readWorkbook(sample("good-test-log.xlsx"));
+    const [count, average] = unit("2-excel").tasks[0].checks.filter((check) => check.check === "formula");
+    // The first reads the wrong column, which has 120 entries too, and the second gives a typed number.
+    for (const formula of ["SUBTOTAL(3,Log!A2:A121)", "120+0*SUBTOTAL(3,Log!E2:E121)"]) expect(judgeSummary(book, count, formula, 120)).toEqual([`B3 has the formula =${formula}, which does not use COUNT, COUNTA or ROWS.`]);
+    expect(judgeSummary(book, average, "SUM(Log!E2:E121)/COUNT(Log!E2:E121)")).toEqual([expect.stringContaining("which does not use AVERAGE or SUBTOTAL.")]);
   });
 
   test("a workbook that was never calculated is told so, and not that its results are 0", async () => {
@@ -387,6 +411,17 @@ describe("the files of content/office", () => {
     const ids = units.flatMap(({ tasks }) => tasks.map(({ id }) => id));
     expect(new Set(ids).size).toBe(ids.length);
     for (const { file } of units) if (file) expect(starter(file.starter).length).toBeGreaterThan(0);
+  });
+  test("when a check needs a function, the step for its cells names it", () => {
+    const checks = ["1-practice", ...FILES].flatMap((name) => unit(name).tasks).flatMap(({ id, steps, checks }) => checks.flatMap((check) => (check.check === "formula" && check.uses ? [{ id, steps, ...check, uses: check.uses }] : [])));
+    expect(checks).toHaveLength(17);
+    for (const { id, steps, name, at, model, uses } of checks) {
+      // The others in the list are accepted too. A learner who does what the step says never needs them.
+      const needed = functionsIn(model).filter((used) => uses.includes(used));
+      expect(needed, `${id}, ${name}`).not.toEqual([]);
+      const words = steps.map((step) => step.split(/[^A-Z0-9]+/));
+      for (const word of needed) expect(words.some((step) => step.includes(cellsIn(at)[0]) && step.includes(word)), `${id}, ${name}: a step with ${word}`).toBe(true);
+    }
   });
   test("a task without what it needs is refused", () => {
     expect(read([task()])).not.toThrow();

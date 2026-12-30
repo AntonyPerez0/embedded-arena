@@ -17,8 +17,8 @@ tasks:
 
       `AVERAGEIF(where to look, what to look for, what to average)` takes only some rows. Set the number of digits with the cell's **number format**, not by rounding: the cell shows 3.27 and goes on with the exact value.
     steps:
-      - "On the sheet **Summary**, fill in `B3` to `B7` with formulas that read the sheet **Log**. `B8` belongs to the next task."
-      - "In `E4` to `E9`, work out the average output voltage at each load. Write one formula and fill it down."
+      - "On the sheet **Summary**, fill in `B3` to `B7` with formulas that read the sheet **Log**. Use `COUNT` in `B3`, `AVERAGE` in `B4`, `MIN` in `B5`, `MAX` in `B6` and `AVERAGEIF` in `B7`. `B8` belongs to the next task."
+      - "In `E4` to `E9`, work out the average output voltage at each load with `AVERAGEIF`. Write one formula and fill it down."
       - "Save the file and drop it below."
     hints:
       - "Click into the cell, type `=AVERAGE(`, then click the sheet Log and drag over the readings. Excel writes the range for you."
@@ -48,9 +48,9 @@ tasks:
       Then `IF` compares, and `COUNTIF` counts. With the limits in a table of their own, a new limit is one change in one place, and the whole log is judged again.
     steps:
       - "Go on with your file, or start from the starter file."
-      - "On the sheet **Log**, fetch the limit for each reading into column G, rows 2 to 121."
-      - "In column H, write `PASS` when the output is at least the limit, and `FAIL` when it is below."
-      - "On the sheet **Summary**, count the failures in `B8`."
+      - "On the sheet **Log**, fetch the limit for each reading into `G2` to `G121` with `VLOOKUP` or `XLOOKUP`."
+      - "In `H2` to `H121`, use `IF` to write `PASS` when the output is at least the limit, and `FAIL` when it is below."
+      - "On the sheet **Summary**, count the failures in `B8` with `COUNTIF`."
     hints:
       - "Write both formulas in row 2, select G2 and H2, and double-click the small square at the corner. Excel fills them down to the end of the log."
       - "If you see #N/A further down, the table has no $ and has moved away."
@@ -99,7 +99,7 @@ tasks:
 
       Choose the type by the data. Two measured quantities that belong together, such as load and voltage, make a **scatter** chart. It places each point by its value, so 500 mA stands far from 300 mA. A line chart puts the same distance between all points, whatever their values, which bends the curve. Bars are for things that you count or compare.
     steps:
-      - "Go on with your file: the chart needs the averages in `Summary!E4:E9`."
+      - "Go on with your file: the chart needs the averages in `Summary!E4:E9`, worked out with `AVERAGEIF`."
       - "Select `D3:E9` on the sheet **Summary** and insert a scatter chart."
       - "Give the chart a title, and give both axes a title with the unit."
     hints:

@@ -17,8 +17,8 @@ tasks:
 
       `AVERAGE` and `MAX` are **functions**. The text between the brackets says what they work on.
     steps:
-      - "In `B8`, work out the average of the five readings."
-      - "In `B9`, work out the spread: the largest reading minus the smallest."
+      - "In `B8`, work out the average of the five readings with `AVERAGE`."
+      - "In `B9`, work out the spread: the largest reading minus the smallest, with `MAX` and `MIN`."
       - "Then change a reading and watch both results follow."
     hints:
       - "Select B8, type `=AVERAGE(` and then the range that holds the readings, and close the bracket."
@@ -81,7 +81,7 @@ tasks:
       Read a limit exactly. "At least 3.2 V" lets 3.2 pass, so the test is `>=` and not `>`. Two of the readings here are exactly on a limit.
     steps:
       - "A reading passes when it is at least the lower limit in `E1` and at most the upper limit in `E2`."
-      - "In `C2` to `C7`, write `PASS` or `FAIL` for each reading."
+      - "In `C2` to `C7`, use `IF` to write `PASS` or `FAIL` for each reading."
     hints:
       - "The limits stand in one place, so hold them with $: `$E$1` and `$E$2`."
       - "The test is `AND(B2>=$E$1,B2<=$E$2)`."
@@ -112,8 +112,8 @@ tasks:
 
       When the key is not in the table, the result is `#N/A`. That is useful: it shows that a part is missing.
     steps:
-      - "The parts list is in `E2:F6`. In `B2` to `B5`, look up the price of each part."
-      - "In `B7`, add the four prices up."
+      - "The parts list is in `E2:F6`. In `B2` to `B5`, look up the price of each part with `VLOOKUP` or `XLOOKUP`."
+      - "In `B7`, add the four prices up with `SUM`."
     hints:
       - "Hold the table with $, or it moves when you fill down."
       - "The price is the second column of the table."
@@ -144,8 +144,8 @@ tasks:
 
       The ranges must have the same rows. If one starts in row 1 and the other in row 2, every value is paired with its neighbour, and nothing warns you.
     steps:
-      - "In `F2` and `F3`, count the boards of each revision that fail."
-      - "In `G2` and `G3`, work out the average time of each revision. The name of the revision stands in column E."
+      - "In `F2` and `F3`, use `COUNTIFS` to count the boards of each revision that fail."
+      - "In `G2` and `G3`, work out the average time of each revision with `AVERAGEIF`. The name of the revision stands in column E."
     hints:
       - "Counting with two conditions is `COUNTIFS(range, condition, range, condition)`."
       - "Use the cell `E2` as the condition, so that you can fill the formula down."
