@@ -304,6 +304,28 @@ describe("the console", () => {
     expect(late.time()).toBe(99);
   });
 
+  test("what was printed before the input was sent does not answer it", () => {
+    const EARLY = 'The program printed "1" before the check sent its input, so it does not answer it. Wait for the input, then print.';
+    const ask: Check[] = [{ wait: 5 }, { send: "t" }, { prints: "1" }];
+    const prints = (lines: Record<number, string>): Script => ({ serial: (now) => lines[now] ?? "" });
+    expect(why([...ask, { send: "t" }, { prints: "2" }], prints({ 1: "1\r\n2\r\n" }))).toBe(EARLY);
+    expect(why(ask, prints({ 5: "1\n" }))).toBe(EARLY);
+    expect(why(ask, prints({ 6: "1\n" }))).toBe("passed");
+    // Each input needs an answer of its own.
+    expect(why([...ask, { send: "t" }, { prints: "2" }], prints({ 6: "1\n2\n" }))).toContain('printed "2" before');
+    // The end of the line alone is no answer, but what follows a prompt is.
+    expect(why(ask, prints({ 5: "1", 6: "\r\n" }))).toBe(EARLY);
+    expect(why([{ wait: 5 }, { send: "t" }, { prints: "> *" }], prints({ 5: "> ", 6: "1\n" }))).toBe("passed");
+    // An empty line can be an answer too.
+    expect(why([{ wait: 5 }, { send: "t" }, { prints: "*" }], prints({ 6: "\n" }))).toBe("passed");
+    expect(why([{ wait: 5 }, { send: "t" }, { prints: "*" }], prints({ 5: "\n" }))).toContain('printed "" before');
+    // Lines from before the input may still be read before it.
+    expect(why([{ prints: "a" }, { send: "t" }, { prints: "1" }], prints({ 1: "a\n", 2: "1\n" }))).toBe("passed");
+    const later: Check[] = [{ wait: 5 }, { send: "t" }, { later: "1", within: 20 }];
+    expect(why(later, prints({ 1: "1\n" }))).toBe('The program did not print "1" within 20 ms.');
+    expect(why(later, prints({ 1: "1\n", 9: "1\n" }))).toBe("passed");
+  });
+
   test("quiet means that nothing more is printed, not even part of a line", () => {
     expect(why([{ prints: "a" }, { quiet: 10 }], says("a\n"))).toBe("passed");
     expect(why([{ quiet: 10 }], says("b\r\nc\n", 10))).toBe('The program printed more than it should: "b".');

@@ -64,6 +64,9 @@ const named = (lit: LedColor[]) => (lit.length === 0 ? "everything dark" : `the 
 export function grade(checks: Check[], board: Board, rig: Rig): Result {
   let serial = "";
   let read = 0;
+  /** Where the last line that was read starts, and how much was printed when the check last sent input. */
+  let start: number;
+  let asked = 0;
   let passed = 0;
   let damage = "";
   /** The most by which an LED's short leg was above its long leg, by id. */
@@ -198,13 +201,16 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
     }
     if (end < 0) return null;
     const line = serial.slice(read, end).trimEnd();
+    start = read;
     read = end + 1;
     return line;
   };
+  /** True when all of the last line, but perhaps its end, was printed before the check sent its input. */
+  const isEarly = () => start < asked && serial.slice(asked, read).trim() === "";
 
   const later = ({ later: want, within }: Extract<Check, { later: string }>) => {
     const end = rig.nanos + within * 1e6;
-    for (let line = nextLine(within); line !== null; line = nextLine((end - rig.nanos) / 1e6)) if (matches(line, want)) return;
+    for (let line = nextLine(within); line !== null; line = nextLine((end - rig.nanos) / 1e6)) if (matches(line, want) && !isEarly()) return;
     fail(`The program did not print "${want}" within ${within} ms.`);
   };
 
@@ -215,6 +221,7 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
       return fail(rest === "" ? `The program printed nothing more. The check expected the line "${want}".` : `The program printed "${rest}" without ending the line. Put \\n at the end. The check expected "${want}".`);
     }
     if (!matches(line, want)) fail(`The program printed "${line}". The check expected "${want}".`);
+    if (isEarly()) fail(`The program printed "${line}" before the check sent its input, so it does not answer it. Wait for the input, then print.`);
     if (between) {
       const number = Number(/-?\d+(\.\d+)?/.exec(line.slice(want.length - 1))?.[0] ?? fail(`The program printed "${line}". The check expected a number there.`));
       if (number < between[0] || number > between[1]) fail(`The program printed "${line}". The number should be from ${between[0]} to ${between[1]}.`);
@@ -382,8 +389,10 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
         rig.press(part("press" in check ? check.press : check.release).id, "press" in check);
       } else if ("turn" in check) move("pot", { set: check.turn });
       else if ("tilt" in check) move("accelerometer", { tilt: check.tilt });
-      else if ("send" in check) rig.send(check.send);
-      else if ("lit" in check) lit(check);
+      else if ("send" in check) {
+        asked = serial.length;
+        rig.send(check.send);
+      } else if ("lit" in check) lit(check);
       else if ("dark" in check) dark(check);
       else if ("lights" in check) lights(check);
       else if ("pattern" in check) pattern(check);
