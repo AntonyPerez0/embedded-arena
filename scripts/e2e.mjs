@@ -915,7 +915,8 @@ int main(void) {
           const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
           let lit = 0;
           for (let i = 0; i < data.length; i += 4) if (data[i] === 255 && data[i + 1] === 216 && data[i + 2] === 77) lit++;
-          return lit > 1000;
+          // The arrows at the edges alone are 84, and the shortest trace of any scope drill makes it 806.
+          return lit > 500;
         }), "no trace on the screen");
         await answers.getByText(drill.answer, { exact: true }).click();
         await verdict("Right");
