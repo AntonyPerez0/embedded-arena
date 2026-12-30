@@ -169,23 +169,24 @@ export function Connections({ board, readings, pixels, pressed, selected, onBoar
       </p>
       {problem && <p className="bench-problem" role="alert">{problem}</p>}
       <p className="visually-hidden" role="status">{said}</p>
+      {/* On a phone each row stands as a block, and the roles keep it a table for a screen reader. */}
       {items.length > 0 && (
-        <table className="parts-table">
+        <table className="parts-table" role="table">
           <caption className="visually-hidden">What is on the bench</caption>
-          <thead><tr><th scope="col">Part</th><th scope="col">Where</th><th scope="col">Now</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
-          <tbody>
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Part</th><th role="columnheader" scope="col">Where</th><th role="columnheader" scope="col">Now</th><th role="columnheader" scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
+          <tbody role="rowgroup">
             {items.map((item) => {
               const name = describe(item);
               const isWire = !("kind" in item);
               return (
-                <tr key={item.id} className={item.id === selected ? "part-selected" : undefined}>
-                  <th scope="row"><button className="linkish" aria-pressed={item.id === selected} onClick={() => onSelect(item.id === selected ? null : item.id)}>{capital(name)}</button></th>
-                  <td>{isWire ? item.ends.map((end) => endHole(end) ?? "loose").join(" to ") : where(item)}</td>
-                  <td>
+                <tr key={item.id} role="row" className={item.id === selected ? "part-selected" : undefined}>
+                  <th role="rowheader" scope="row"><button className="linkish" aria-pressed={item.id === selected} onClick={() => onSelect(item.id === selected ? null : item.id)}>{capital(name)}</button></th>
+                  <td role="cell">{isWire ? item.ends.map((end) => endHole(end) ?? "loose").join(" to ") : where(item)}</td>
+                  <td role="cell">
                     {!isWire && <span data-now={item.id} {...(item.kind === "led" && { "data-led": item.id })}>{doing(item, readings, pixels[item.id])}</span>}
                     {!isWire && control(item)}
                   </td>
-                  <td className="part-actions">
+                  <td role="cell" className="part-actions">
                     {!isWire && <button className="btn btn-sm btn-ghost" aria-label={`Turn ${name}`} onClick={() => attempt(() => turnPart(board, item.id), `${capital(name)} turned.`)}>Turn</button>}
                     <button className="btn btn-sm btn-ghost" aria-label={`Remove ${name}`} onClick={() => attempt(() => remove(board, item.id), `${capital(name)} removed.`)}>Remove</button>
                   </td>

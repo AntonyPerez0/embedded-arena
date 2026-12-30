@@ -97,3 +97,34 @@ test("what was done on the Office page is kept, and what is damaged in it is dro
   expect((await open({ office: saved })).store.getState().office).toEqual({ done: ["a"], sheets: { s: { A1: "x", ZZ99: "y" } } });
   for (const office of [null, "x", [1], { done: "a", sheets: [["x"]] }, { sheets: null }]) expect((await open({ office })).store.getState().office).toEqual({ done: [], sheets: {} });
 });
+
+test("settings that do not exist fall back, one by one, and nothing unknown is carried along", async () => {
+  const settings = async (saved: unknown) => (await open({ settings: saved })).store.getState().settings;
+  expect(await settings({ theme: "dark", textScale: 1.4 })).toEqual({ theme: "dark", textScale: 1.4 });
+  expect(await settings({ theme: "pink", textScale: 1.25 })).toEqual({ theme: "system", textScale: 1.25 });
+  expect(await settings({ theme: "light", textScale: 9, more: 1 })).toEqual({ theme: "light", textScale: 1 });
+  expect((await open()).store.TEXT_SCALES).toEqual([1, 1.125, 1.25, 1.4]);
+  const { store } = await open({ version: 7, more: 1, settings: null, ad: 3 });
+  expect(Object.keys(store.getState()).sort()).toEqual(["ad", "bench", "drills", "learn", "office", "settings", "sprint", "version"]);
+  expect(store.getState()).toMatchObject({ version: 1, settings: { theme: "system", textScale: 1 }, ad: "" });
+  expect((await open({ ad: "We need C." })).store.getState().ad).toBe("We need C.");
+  expect((await open(null)).store.getState().version).toBe(1);
+});
+
+test("progress goes into a file and comes back whole, and other files are refused", async () => {
+  const { store } = await open();
+  const { readBackup, writeBackup } = await import("../../src/state/backup.ts");
+  const board = addPart(emptyBoard(), { kind: "led", color: "red" }, ["e30", "e31"]);
+  store.patchWork("a/b", { board, code: "x", done: true });
+  store.patchSettings({ theme: "light", textScale: 1.125 });
+  store.update((s) => ({ ...s, ad: "C++", sprint: [{ do: "join" }], office: { done: ["t"], sheets: { t: { A1: "1" } } }, drills: { cards: { d: { box: 1, due: 5 } }, best: 2 } }));
+  // Also what is left after storage that could not be read can be saved and read again.
+  const { store: afresh } = await open("{not json");
+  expect(readBackup(writeBackup(afresh.getState()))).toEqual(afresh.getState());
+  const file = writeBackup(store.getState());
+  expect(readBackup(file)).toEqual(store.getState());
+  const change = (patch: object) => JSON.stringify({ ...(JSON.parse(file) as object), ...patch });
+  for (const other of ["", "{not json", "null", "3", "[]", "{}", change({ site: "other" }), change({ version: 2 }), JSON.stringify(store.getState())]) expect(readBackup(other), other).toBeNull();
+  // A damaged part of our own file starts afresh.
+  expect(readBackup(change({ learn: { "a/b": 3 } }))!.learn).toEqual({ "a/b": { done: false, hints: 0 } });
+});

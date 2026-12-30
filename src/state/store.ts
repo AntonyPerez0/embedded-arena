@@ -7,12 +7,15 @@ import { readOffice, type Office } from "./office.ts";
 import { readChoices, type Choice } from "./sprint.ts";
 import type { Challenge, Language, Step } from "../content/schema.ts";
 
-export type Theme = "system" | "dark" | "light";
+export const THEMES = ["system", "dark", "light"] as const;
+export type Theme = (typeof THEMES)[number];
+/** Text size multipliers. */
+export const TEXT_SCALES = [1, 1.125, 1.25, 1.4];
 export type State = {
   version: 1;
   settings: {
     theme: Theme;
-    /** Text size multiplier: 1, 1.125, 1.25 or 1.4. */
+    /** One of TEXT_SCALES. */
     textScale: number;
   };
   /** The free workbench: what is on it, and the program in its editor. */
@@ -24,12 +27,14 @@ export type State = {
   /** Every choice that the learner made in the simulated team of Sprint. `replay` in sprint.ts makes the sprints from them. */
   sprint: Choice[];
   office: Office;
+  /** The job ad that was pasted on the Career page. */
+  ad: string;
 };
 /** `board` and `code` are as the learner left them. `hints` counts those that were revealed. */
 export type Work = { board?: Board; code?: string; done: boolean; hints: number };
 
 const KEY = "embedded-arena-v1";
-const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {}, drills: readSaved(undefined), sprint: [], office: readOffice(undefined) });
+const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {}, drills: readSaved(undefined), sprint: [], office: readOffice(undefined), ad: "" });
 
 function readWork(saved: unknown): Work {
   const { board, code, done, hints } = (saved ?? {}) as Partial<Record<keyof Work, unknown>>;
@@ -41,14 +46,27 @@ function readWork(saved: unknown): Work {
   };
 }
 
+/** Saved progress, from this browser or from a file. What is damaged in it starts afresh, and the rest is kept. */
+export function readState(data: unknown): State {
+  const saved = (data ?? {}) as Partial<Record<keyof State, never>>;
+  const base = fresh();
+  const { theme, textScale } = (saved.settings ?? {}) as Partial<State["settings"]>;
+  const { board, code, language } = (saved.bench ?? {}) as Partial<State["bench"]>;
+  return {
+    version: 1,
+    settings: { theme: THEMES.find((known) => known === theme) ?? base.settings.theme, textScale: TEXT_SCALES.find((known) => known === textScale) ?? base.settings.textScale },
+    bench: { board: readBoard(board), code: typeof code === "string" ? code : base.bench.code, language: language === "cpp" ? language : base.bench.language },
+    learn: Object.fromEntries(Object.entries(saved.learn ?? {}).map(([key, work]) => [key, readWork(work)])),
+    drills: readSaved(saved.drills),
+    sprint: readChoices(saved.sprint),
+    office: readOffice(saved.office),
+    ad: typeof saved.ad === "string" ? saved.ad : base.ad,
+  };
+}
+
 function load(): State {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<State>;
-    const base = fresh();
-    const { board, code, language } = saved.bench ?? {};
-    const bench = { board: readBoard(board), code: typeof code === "string" ? code : base.bench.code, language: language === "cpp" ? language : base.bench.language };
-    const learn = Object.fromEntries(Object.entries(saved.learn ?? {}).map(([key, work]) => [key, readWork(work)]));
-    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench, learn, drills: readSaved(saved.drills), sprint: readChoices(saved.sprint), office: readOffice(saved.office) };
+    return readState(JSON.parse(localStorage.getItem(KEY) ?? "{}"));
   } catch {
     return fresh();
   }

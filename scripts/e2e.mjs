@@ -1,11 +1,12 @@
 // Drives the built site in Chromium the way a learner would. Each journey is an async function that throws when something is wrong.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { parse } from "yaml";
-import { withSite } from "./serve.mjs";
+import { serve, withSite } from "./serve.mjs";
 
 const AxeBuilder = createRequire(import.meta.url)("@axe-core/playwright").default;
 
@@ -105,6 +106,21 @@ async function takeSolution(page) {
 const reading = (page, led, pattern) => page.waitForFunction(
   ([led, source]) => new RegExp(source).test(document.querySelector(`[data-led="${led}"]`)?.textContent ?? ""), [led, pattern.source], { timeout: 60_000 });
 
+/** Opens a page from the main navigation. */
+const goTo = (page, name) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name }).click();
+
+const isNarrow = async (page, where) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), `${where} is wider than the phone`);
+
+/** Progress in which everything on the lists is done, as the store saves it. */
+async function seed(page, { steps = [], office = [] }) {
+  const all = Object.fromEntries(readdirSync(new URL("../content", import.meta.url), { recursive: true }).filter((name) => /^(projects\/)?\d.*\.yaml$/.test(name)).flatMap((name) => {
+    const { steps, milestones } = parse(readFileSync(new URL(`../content/${name}`, import.meta.url), "utf8"));
+    return steps ? steps.map(({ id, challenges }) => [id, challenges.map((challenge) => `${id}/${challenge.id}`)]) : milestones.map(({ id }) => [id, [`${id}/build`]]);
+  }));
+  const learn = Object.fromEntries(steps.flatMap((id) => all[id]).map((key) => [key, { done: true, hints: 0 }]));
+  await page.addInitScript((saved) => localStorage.getItem("embedded-arena-v1") ?? localStorage.setItem("embedded-arena-v1", saved), JSON.stringify({ version: 1, learn, office: { done: office, sheets: {} } }));
+}
+
 /** Presses Check and waits for what it says. */
 async function check(page, pattern) {
   await page.getByRole("button", { name: /(^Check$|and check$)/ }).click();
@@ -125,6 +141,191 @@ const journeys = {
   async "an unknown address says so"(page, url) {
     await page.goto(`${url}/no-such-page/`);
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  },
+  async "home: it leads to every part of the site, and needs little code"(page, url) {
+    const code = [];
+    const note = (response) => response.request().resourceType() === "script" && code.push(response.body());
+    page.on("response", note);
+    await page.goto(`${url}/`, { waitUntil: "networkidle" });
+    page.off("response", note);
+    const bytes = (await Promise.all(code)).reduce((sum, body) => sum + gzipSync(body).length, 0);
+    assert.ok(bytes > 50_000 && bytes < 250_000, `the first page loads ${bytes} bytes of compressed JavaScript`);
+    for (const name of ["Learn", "Bench", "Projects", "Deathmatch", "Sprint", "Office", "Career", "Profile"]) {
+      await page.goto(`${url}/`);
+      await page.locator("main").getByRole("link").filter({ has: page.getByRole("heading", { level: 3, name, exact: true }) }).click();
+      await page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
+    }
+  },
+  async "phone: every kind of page fits 360 pixels"(page, url) {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = ((get) => function (kind, ...rest) {
+      return /webgl/.test(kind) ? null : get.call(this, kind, ...rest);
+    })(HTMLCanvasElement.prototype.getContext)));
+    for (const path of ["", "learn/", "learn/closed-loop/", "learn/priority-inversion/", "learn/spi-modes/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/sheet-lookup/", "office/excel-pivot/", "career/", "profile/", "bench/", "nowhere/"]) {
+      await page.goto(`${url}/${path}`);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await isNarrow(page, `/${path}`);
+    }
+    await page.goto(`${url}/bench/`);
+    for (const name of ["Multimeter", "Oscilloscope", "Logic analyzer", "Bench supply"]) {
+      await tool(page, name);
+      await isNarrow(page, name);
+    }
+  },
+  async "career: evidence, a pasted ad, resume lines and an interview question, on a phone"(page, url) {
+    await page.setViewportSize({ width: 360, height: 740 });
+    // All of the module on testing but one step, and everything that the word "safety" and one project need.
+    await seed(page, { steps: ["good-tests", "fake-time", "hardware-in-the-loop", "logger-commands", "logger-read", "logger-ring", "logger-stats", "closed-loop"], office: ["word-headings", "word-contents", "word-changes"] });
+    await page.goto(`${url}/career/`);
+    const row = page.getByRole("row", { name: /^Microsoft Office applications/ });
+    await row.getByText("1 of 4 finished").waitFor();
+    await row.getByRole("link", { name: "Word" }).waitFor();
+    assert.equal(await page.getByRole("table").getByRole("row").count(), 5);
+    await page.getByRole("row", { name: /^Embedded software and hardware/ }).getByRole("link", { name: "Your first circuit" }).waitFor();
+
+    const resume = page.getByRole("region", { name: "Lines for your resume" });
+    assert.equal(await resume.getByRole("listitem").count(), 2);
+    await resume.getByText(/^Built a data logger in C on an emulated RP2040/).waitFor();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await resume.getByRole("button", { name: "Copy the lines" }).click();
+    await resume.getByText("Copied.").waitFor();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^- Built a data logger[^\n]+\n- Revised a requirements document[^\n]+$/);
+
+    await page.getByLabel("Paste the text of an ad.").fill("- Technical writing\n- Unit testing in C\n- Embedded Linux\n- Free coffee and a friendly team");
+    await page.getByText("4 requirements recognized: 1 done, 2 covered but not finished, 1 not taught here.").waitFor();
+    await page.getByRole("region", { name: "Done", exact: true }).getByText("Technical writing", { exact: true }).waitFor();
+    const open = page.getByRole("region", { name: "Covered, not finished yet" });
+    await open.getByRole("listitem").filter({ hasText: "Unit testing in C" }).getByRole("link", { name: "Testing firmware" }).waitFor();
+    await page.getByRole("region", { name: "Not taught here" }).getByText("Embedded Linux", { exact: true }).first().waitFor();
+    await page.getByText("Lines in which nothing was recognized (1)").click();
+    await page.getByText("Free coffee and a friendly team").last().waitFor();
+    await isNarrow(page, "career");
+    await accessible(page, "career, dark");
+
+    const interview = page.getByRole("region", { name: "Interview practice" });
+    await interview.getByRole("button", { name: "Show what a good answer has in it" }).press("Enter");
+    for (const box of await interview.getByRole("checkbox").all()) await box.check();
+    await interview.getByText("You had all 5 points.").waitFor();
+    await interview.getByRole("button", { name: "Next question" }).press("Enter");
+    await interview.getByText("Question 2 of 11").waitFor();
+    assert.match(await page.evaluate(() => document.activeElement.textContent), /^A board that worked yesterday/);
+
+    // The ad is still there after a reload, and its links lead on.
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.reload();
+    await page.getByText("4 requirements recognized").waitFor();
+    await accessible(page, "career, light");
+    await open.getByRole("link", { name: "Testing firmware" }).click();
+    await page.getByRole("heading", { level: 1, name: "Assertions" }).waitFor();
+  },
+  async "profile: progress goes into a file, and another browser goes on from it"(page, url) {
+    await seed(page, { steps: ["closed-loop"], office: ["sheet-if"] });
+    // The theme changes on the open page, and axe must not measure colours that are still fading.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`${url}/profile/`);
+    await page.getByText("1 of 128 steps done").waitFor();
+    await accessible(page, "profile, dark");
+    await page.getByRole("combobox", { name: "Theme" }).selectOption({ label: "Light" });
+    await page.getByRole("combobox", { name: "Text size" }).selectOption({ label: "Largest" });
+    assert.equal(await page.evaluate(() => `${document.documentElement.dataset.theme} ${document.documentElement.style.getPropertyValue("--scale")}`), "light 1.4");
+    await accessible(page, "profile, light");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export progress" }).click()]);
+    assert.match(download.suggestedFilename(), /^embedded-arena-\d{4}-\d\d-\d\d\.json$/);
+    const buffer = readFileSync(await download.path());
+
+    const context = await page.context().browser().newContext({ viewport: { width: 360, height: 740 }, colorScheme: "dark" });
+    const other = await context.newPage();
+    await other.goto(`${url}/profile/`);
+    await other.getByText("0 of 128 steps done").waitFor();
+    const input = other.getByLabel("Import a file");
+    await input.setInputFiles({ name: "notes.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+    await other.getByRole("alert").getByText("notes.json is not a progress file of this site. Nothing was changed.").waitFor();
+    const file = { name: "mine.json", mimeType: "application/json", buffer };
+    await input.setInputFiles(file);
+    const offer = other.getByRole("group", { name: "Replace the progress in this browser?" });
+    await offer.getByText("1 steps done, 0 milestones done, 0 drills seen, 0 sprints finished, 1 tasks done").waitFor();
+    await accessible(other, "profile, an import");
+    await offer.getByRole("button", { name: "Cancel" }).click();
+    await other.getByText("Nothing was changed.").waitFor();
+    await other.getByText("0 of 128 steps done").waitFor();
+    await input.setInputFiles(file);
+    await offer.getByRole("button", { name: "Replace" }).click();
+    await other.getByText("1 of 128 steps done").waitFor();
+    assert.equal(await other.locator("html").getAttribute("data-theme"), "light");
+    await isNarrow(other, "profile with the largest text");
+    await other.reload();
+    await other.getByText("1 of 128 steps done").waitFor();
+    await context.close();
+  },
+  async "offline: the site, the compiler and the 3D view open again without a server"(page, _, problems) {
+    const site = await serve();
+    try {
+      // The Bench is the first page here, so its files arrive before there is a service worker.
+      await openBench(page, site.url);
+      await page.getByRole("button", { name: /and run$/ }).click();
+      await page.getByText("Running in real time.").or(page.getByText(/of real speed/)).waitFor({ timeout: 90_000 });
+      await page.waitForFunction(async () => {
+        const { active } = await navigator.serviceWorker.ready;
+        const kept = (await (await caches.open("embedded-arena-site")).keys()).map(({ url }) => new URL(url).pathname);
+        return active.state === "activated" && ["/bench/studio.hdr", "/bench/wood_diff.jpg", "/index.html"].every((path) => kept.includes(path)) && kept.some((path) => path.startsWith("/assets/scene-"));
+      }, null, { polling: 250 });
+    } finally {
+      await site.close();
+    }
+    await assert.rejects(fetch(site.url));
+    await openBench(page, site.url);
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+
+    // Pages that were never opened, by their links and by their addresses.
+    for (const name of ["Learn", "Projects", "Deathmatch", "Sprint", "Office", "Career", "Profile"]) {
+      await goTo(page, name);
+      await page.getByRole("heading", { level: 1, name }).waitFor();
+    }
+    await page.goto(`${site.url}/office/excel-lookups/`);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download test-log.xlsx" }).click()]);
+    assert.ok(readFileSync(await download.path()).equals(readFileSync(new URL("../public/office/test-log.xlsx", import.meta.url))));
+    await page.goto(`${site.url}/`);
+    assert.ok(await page.getByRole("img", { name: /^A breadboard/ }).evaluate((img) => img.decode().then(() => img.naturalWidth > 0)));
+    // The browser notes each address that it could not reach, and nothing else may be wrong.
+    const others = problems.filter((text) => !/^Failed to load resource: net::ERR_CONNECTION_REFUSED/.test(text));
+    problems.splice(0, problems.length, ...others);
+  },
+  async "phone: look at the Bench, tap a part and a button, and wire from the panel"(desk, url, problems) {
+    const context = await desk.context().browser().newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, colorScheme: "dark" });
+    const page = await context.newPage();
+    page.on("pageerror", (e) => problems.push(e.message));
+    await openBench(page, url);
+    const panel = page.getByRole("region", { name: "Parts and connections" });
+    const add = async (part, detail, ...holes) => {
+      await panel.getByRole("combobox", { name: "Part" }).selectOption({ label: part });
+      if (detail) await panel.getByRole("combobox", { name: /^(Value|Colour)$/ }).selectOption({ label: detail });
+      for (const [i, hole] of holes.entries()) await panel.getByRole("textbox").nth(i).fill(hole);
+      await panel.getByRole("button", { name: "Add" }).tap();
+    };
+    // 3.3 V through the button, the resistor and the LED to ground.
+    await add("Button", null, "e40");
+    await add("Resistor", "330 Ω", "b42", "b46");
+    await add("LED", "Red", "c46", "c47");
+    await add("Jumper wire", "Red", "3V3", "a40");
+    await add("Jumper wire", "Black", "e47", "GND");
+    await reading(page, "led1", /^Dark$/);
+    await isNarrow(page, "the bench with parts");
+    await accessible(page, "bench on a phone");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => window.bench.settle());
+    const at = (name) => page.evaluate((name) => window.bench.locate(name), name);
+    const led = await at("led1");
+    await page.touchscreen.tap(led.x, led.y);
+    await page.getByRole("group", { name: "3D view of the bench" }).getByRole("strong").getByText("red LED led1").waitFor();
+    // A finger that rests on the button lights the LED.
+    const button = await at("button1");
+    const session = await context.newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [button] });
+    await reading(page, "led1", /^Lit/);
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await reading(page, "led1", /^Dark$/);
+    await context.close();
   },
   async "learn: a wrong wiring is rejected with a reason, a hint helps, and the finished step is remembered"(page, url) {
     await openFlat(page, url);
@@ -249,7 +450,7 @@ const journeys = {
   },
   async "bench panel: wire an LED with the keyboard, run the blink and see it lit"(page, url) {
     await page.goto(`${url}/`);
-    await page.getByRole("link", { name: "Bench" }).click();
+    await goTo(page, "Bench");
     await page.waitForFunction(() => window.bench && !document.querySelector('[aria-busy="true"]'));
     await connect(page, "Resistor", "330 Ω", "e25", "e29");
     await connect(page, "LED", "Red", "d29", "d30");
@@ -718,7 +919,7 @@ int main(void) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`${url}/`);
     await page.getByRole("button", { name: "Open menu" }).click();
-    await page.getByRole("link", { name: "Sprint" }).click();
+    await goTo(page, "Sprint");
     await page.getByRole("heading", { level: 1, name: "Sprint" }).waitFor();
     await look("the start");
     await page.getByRole("button", { name: "Join the team" }).press("Enter");
@@ -828,7 +1029,7 @@ int main(void) {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto(`${url}/`);
     await page.getByRole("button", { name: "Open menu" }).click();
-    await page.getByRole("link", { name: "Office", exact: true }).click();
+    await goTo(page, "Office");
     await page.getByRole("heading", { level: 1, name: "Office" }).waitFor();
     await look("office");
     await page.getByRole("link", { name: "Start: A first formula" }).click();
@@ -891,7 +1092,7 @@ int main(void) {
     for (const [task, title, starter] of [["excel-lookups", "Judge every reading with a lookup", "test-log.xlsx"], ["word-changes", "Propose changes that a reviewer can see", "requirements.docx"], ["powerpoint-slides", "From notes to slides", "design-review.pptx"]]) {
       await page.goto(`${url}/office/${task}/`);
       await page.getByRole("heading", { level: 1, name: title }).waitFor();
-      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: `Download ${starter}` }).click()]);
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: `Download ${starter}` }).click()]);
       assert.equal(download.suggestedFilename(), starter);
       const own = page.getByLabel(/^Your (Excel|Word|PowerPoint) file$/);
       await own.setInputFiles({ name: starter, mimeType: "", buffer: readFileSync(await download.path()) });
@@ -960,7 +1161,7 @@ await withSite(async (url, browser) => {
       page.on("pageerror", (e) => problems.push(e.message));
       page.on("console", (m) => m.type() === "error" && !m.text().startsWith("THREE.WebGLRenderer: ") && problems.push(m.text()));
       try {
-        await journey(page, url);
+        await journey(page, url, problems);
         assert.deepEqual(problems, [], "the page logged errors");
         passed++;
         console.log(`ok    ${name}`);

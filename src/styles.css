@@ -1190,7 +1190,15 @@ select, input[type="text"], input[type="url"], input[type="password"], input[typ
 .parts-table .linkish { text-align: left; }
 .parts-table .part-actions { text-align: right; }
 .parts-table .part-actions .btn { margin: 0.1rem 0 0.1rem 0.25rem; }
-@media (max-width: 640px) { .parts-table th, .parts-table td { padding-inline: 0.25rem; } }
+@media (max-width: 640px) {
+  .parts-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 0.75rem; padding: 0.5rem 0.25rem; border-top: 1px solid var(--line); }
+  .parts-table tbody th, .parts-table tbody td { padding: 0.1rem 0; border: 0; }
+  .parts-table tbody td { grid-column: 1 / -1; }
+  .parts-table tbody td:empty { display: none; }
+  .parts-table tbody .part-actions { grid-column: 2; grid-row: 1; white-space: nowrap; }
+  .parts-table thead, .career-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bench-page .actions .btn { white-space: normal; text-align: left; }
+}
 .parts-table .part-selected { background: var(--tint); }
 .parts-table [data-now], .readings [data-led] { font-variant-numeric: tabular-nums; }
 .readings { justify-content: space-between; }
@@ -1355,3 +1363,56 @@ details[open] > summary.debug-row::before { content: "▾"; }
 .sheet .sheet-number { text-align: right; }
 .sheet .sheet-truth { text-align: center; }
 .sheet .sheet-error { color: var(--bad); font-weight: 600; }
+
+/* ---------- home */
+.home-shot { transform: none; }
+.home-shot img { display: block; width: 100%; height: auto; }
+.home-shot figcaption { padding: 0.7rem 1rem; font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--line); }
+.home-parts { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 1100px) { .home-parts { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 760px) { .home-parts { grid-template-columns: 1fr; } }
+.home-parts .feature p { margin: 0; }
+.landing .how h3 { margin-top: 0; }
+.landing .how li::after { content: none; }
+.landing .track:hover { border-color: var(--line); background: var(--panel); }
+
+/* ---------- career and profile */
+.career { max-width: 70rem; margin: 0 auto; }
+.career > section, .profile > section { margin-bottom: 3rem; }
+.career-table { width: 100%; border-collapse: collapse; }
+.career-table th, .career-table td { text-align: left; vertical-align: top; padding: 0.9rem 1rem 0.9rem 0; border-top: 1px solid var(--line); font-weight: 400; }
+.career-table tbody th { font-weight: 600; width: 26%; }
+.career-table td:nth-child(2) { width: 28%; color: var(--text2); }
+.career-table thead th { border-top: 0; color: var(--muted); font-size: 0.85rem; }
+.career-table p { margin: 0.4rem 0; }
+.career-links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; font-size: 0.9rem; }
+.career-links a { display: inline-block; min-height: 1.5rem; }
+.career-ad { display: block; min-height: 9rem; resize: vertical; }
+.career-asked { list-style: none; margin: 0 0 1.5rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); gap: 0.75rem; }
+.career-asked .card { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.career-asked h4 { margin: 0 0 0.4rem; font-size: 1rem; }
+.career-asked blockquote { margin: 0.3rem 0; padding-left: 0.7rem; border-left: 3px solid var(--line-strong); color: var(--muted); font-size: 0.88rem; }
+.career-proof { display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.9rem; }
+.career-proof > span { color: var(--muted); }
+.career details li { overflow-wrap: anywhere; }
+.career summary { cursor: pointer; }
+.career-resume { padding-left: 1.2rem; max-width: 80ch; }
+.career-resume li { margin: 0.5rem 0; }
+.career-answer { display: block; margin: 0.8rem 0; font-size: 0.9rem; color: var(--text2); }
+.career-points { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.5rem 1rem 0.8rem; margin: 0; min-width: 0; }
+.career-points legend { font-weight: 600; padding: 0 0.3rem; }
+.career-points label { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.35rem 0; cursor: pointer; }
+.career-points input { width: 1.1rem; height: 1.1rem; flex: none; accent-color: var(--accent); transform: translateY(0.15rem); }
+.profile-counts { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; }
+.profile-counts p { margin: 0.2rem 0 0.6rem; }
+.profile-counts .stat > a { font-weight: 600; }
+.profile-settings label { display: grid; gap: 0.25rem; font-size: 0.85rem; font-weight: 600; color: var(--text2); }
+.profile-settings select { font: inherit; font-size: 0.95rem; color: var(--text); background: var(--panel2); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0.5rem 0.6rem; }
+.profile-import { position: relative; }
+.profile-import:focus-within { outline: 2px solid var(--accent2); outline-offset: 2px; }
+@media (max-width: 640px) {
+  .career-table, .career-table tbody, .career-table tr, .career-table tbody th, .career-table td { display: block; }
+  .career-table tbody th, .career-table td, .career-table td:nth-child(2) { width: auto; border: 0; padding: 0.25rem 0; }
+  .career-table tbody tr { border-top: 1px solid var(--line); padding: 0.9rem 0; }
+  .career-proof { grid-template-columns: 1fr; gap: 0.1rem; }
+}

@@ -46,10 +46,3 @@ export function useResolvedTheme(): "dark" | "light" {
     () => "dark",
   );
 }
-
-export const TEXT_SIZES = [
-  { value: 1, label: "Default" },
-  { value: 1.125, label: "Large" },
-  { value: 1.25, label: "Larger" },
-  { value: 1.4, label: "Largest" },
-];

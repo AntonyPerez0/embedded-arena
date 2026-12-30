@@ -6,6 +6,7 @@ import type { OfficeTask as Task, OfficeUnit } from "../content/office.ts";
 import { gradeFile, gradeSheet, type Judged } from "../grader/office.ts";
 import { html } from "../lib/markdown.ts";
 import { Link } from "../lib/router";
+import { save } from "../lib/save.ts";
 import { useTitle } from "../lib/title";
 import { FileProblem, FILE_KINDS, MAX_FILE } from "../office/package.ts";
 import { calculate } from "../office/sheet.ts";
@@ -117,6 +118,18 @@ function FileWork({ task, file: { kind, starter }, onOutcome }: WorkProps & { fi
     if (turn === latest.current) onOutcome(outcome);
   };
 
+  /** A download that the browser makes itself does not pass the service worker, and so fails without a connection. */
+  const download = async () => {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${starter}: ${response.status}`);
+      save(starter, await response.blob());
+    } catch (error) {
+      console.warn(error);
+      onOutcome({ refused: "The starter file could not be loaded. Check your connection and try again." });
+    }
+  };
+
   useEffect(() => {
     // A file that lands beside the box would otherwise open in place of the page.
     const hold = (event: DragEvent) => event.preventDefault();
@@ -130,7 +143,7 @@ function FileWork({ task, file: { kind, starter }, onOutcome }: WorkProps & { fi
 
   return (
     <div className="office-file">
-      <a className="btn" href={url} download={starter}><Download className="icon" aria-hidden="true" /> Download {starter}</a>
+      <button className="btn" onClick={() => void download()}><Download className="icon" aria-hidden="true" /> Download {starter}</button>
       <label className={over ? "office-drop office-drop-over" : "office-drop"} onDragEnter={() => setOver(true)} onDragOver={() => setOver(true)} onDragLeave={() => setOver(false)} onDrop={(event) => {
         event.preventDefault();
         setOver(false);

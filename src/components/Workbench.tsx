@@ -4,6 +4,7 @@ import { Bug, Check, Download, Play, RotateCcw, Square } from "lucide-react";
 import type { BenchScene } from "../bench/scene.ts";
 import { HOLES, isPlaced, readBoard, remove, replacePart, turnPart, BoardError, describe, type Board, type Lead, type Part } from "../circuit/board.ts";
 import { buzz } from "../bench/click.ts";
+import { save } from "../lib/save.ts";
 import { CodeEditor } from "./CodeEditor";
 import { DebugPanel, type Stopped } from "./DebugPanel";
 import { Connections } from "./Connections";
@@ -42,13 +43,6 @@ declare global {
   interface Window {
     bench?: BenchControl;
   }
-}
-
-/** Lets the browser save a file. */
-function save(name: string, bytes: Uint8Array<ArrayBuffer>) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-  Object.assign(document.createElement("a"), { href: url, download: name }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);

@@ -19,12 +19,14 @@ const routes = [
   { path: "/sprint", page: lazyPage(() => import("./pages/Sprint")) },
   { path: "/office", page: lazyPage(() => import("./pages/Office")) },
   { path: "/office/:task", page: lazyPage(() => import("./pages/OfficeTask")) },
+  { path: "/career", page: lazyPage(() => import("./pages/Career")) },
+  { path: "/profile", page: lazyPage(() => import("./pages/Profile")) },
   { path: "/bench", page: lazyPage(() => import("./pages/Bench")) },
   { path: "*", page: lazyPage(() => import("./pages/NotFound")) },
 ];
 
-/** The main navigation. Add a page here once it exists. */
-const NAV: [to: string, label: string][] = [["/learn", "Learn"], ["/projects", "Projects"], ["/deathmatch", "Deathmatch"], ["/sprint", "Sprint"], ["/office", "Office"], ["/bench", "Bench"]];
+/** The main navigation. */
+const NAV: [to: string, label: string][] = [["/learn", "Learn"], ["/projects", "Projects"], ["/deathmatch", "Deathmatch"], ["/sprint", "Sprint"], ["/office", "Office"], ["/bench", "Bench"], ["/career", "Career"], ["/profile", "Profile"]];
 
 /** On navigation: scroll to the top and move keyboard and screen-reader focus to the new page's heading. */
 function RouteChange() {

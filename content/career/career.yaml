@@ -1,0 +1,195 @@
+# The Career page. "by" names what proves something: "module 10", "step traceability", "project thermostat", "sprint 1" or "office excel".
+
+# The table of job ads. Everything on the site stands in one line of it.
+lines:
+  - ad: Real-time development environments and languages (C, C++)
+    where: The course, the projects, the debugger and the FreeRTOS modules
+    by: [module 2, module 3, module 5, module 6, module 7, module 8, module 9, module 19, module 22, module 23, module 24, module 25, module 26, module 27, module 28, project reaction-timer, project thermostat, project motor-speed-controller, project data-logger, project sensor-hub]
+  - ad: Embedded software and hardware
+    where: "The Bench: circuits, instruments, buses, datasheets and faults"
+    by: [module 1, module 4, module 10, module 11, module 12, module 13, module 14, module 15, module 16, module 17, module 18, module 20, module 21, module 29, module 30, module 31, module 32]
+  - ad: Agile methodology
+    where: "Sprint: a simulated team with a backlog, stand-ups, reviews and retrospectives"
+    by: [sprint 1, sprint 2, sprint 3]
+  - ad: Microsoft Office applications
+    where: "Office: real files that you make in your own Office"
+    by: [office practice, office excel, office word, office powerpoint]
+
+# What an ad can ask for. A term in small letters fits any case, and one with a capital fits only as it is written. A space also fits a hyphen,
+# a hyphen also fits nothing or a space, and a final * stands for any ending.
+# Phrases under "not" are written the same way. They have a term in them and mean something else. A skill without "by" is not taught here.
+skills:
+  - {name: C, terms: [C, C11, C17, C99], not: [objective-c, usb-c, type-c, Class C, series c, vitamin c, C-level, C-suite, D.C, U.S.C, C.F.R], by: [module 3, module 5, module 6, module 7, module 8, module 9]}
+  - {name: C++, terms: [c++*, CPP], by: [module 26, module 27, module 28]}
+  - {name: Microcontrollers and firmware, terms: [microcontroller*, microprocessor*, MCU, MCUs, firmware, embedded software, embedded system*, embedded c, bare metal, ARM, Arm, Cortex*], by: [module 2, module 10, project reaction-timer]}
+  - {name: Real-time systems, terms: [real-time, deadline driven], by: [module 22, module 25]}
+  - {name: An RTOS, terms: [RTOS, RTOSes, FreeRTOS, real-time operating system*], by: [module 23, module 24, module 25, project sensor-hub], note: "The course uses FreeRTOS. Others have the same ideas under other names."}
+  - {name: Concurrency, terms: [concurren*, multi-thread*, multi-task*, mutex*, semaphore*], by: [step race, module 24]}
+  - {name: Hardware registers and peripherals, terms: [registers, peripheral*, memory mapped, hardware abstraction, HAL], by: [module 10, step hal]}
+  - {name: Device drivers, terms: [device driver*, peripheral driver*, driver development, low level driver*, firmware driver*], by: [module 16, module 17, module 28]}
+  - {name: Interrupts, terms: [interrupt*, ISR, ISRs], by: [module 12, step defer-to-task]}
+  - {name: DMA, terms: [DMA], by: [step dma-copy, step dma-adc]}
+  - {name: "Serial buses: UART, I2C and SPI", terms: [UART*, I2C, I²C, I^2C, SPI, serial communication*, serial protocol*, communication protocol*], by: [module 15, module 16, module 17]}
+  - {name: Sensors and analog signals, terms: [sensor*, analog, analogue, ADC, ADCs], by: [module 13, step read-temperature, step read-tilt, project thermostat]}
+  - {name: Motors and actuators, terms: [motor, motors, actuator*, PWM], by: [module 11, module 14, project motor-speed-controller]}
+  - {name: Feedback control, terms: [PID, closed loop, feedback control, control loop*], by: [step pid, project motor-speed-controller]}
+  - {name: Electronics, terms: [electronics, circuit*, breadboard*, prototyp*], by: [module 1, module 4, module 14]}
+  - {name: Reading datasheets, terms: [datasheet*, data sheet*], by: [step datasheet-page, module 16]}
+  - {name: Lab instruments, terms: [oscilloscope*, logic analyzer*, logic analyser*, multimeter*, lab equipment, test equipment], by: [step meter-volts, step meter-amps, module 20]}
+  - {name: Debugging, terms: [debug*, troubleshoot*, root cause, fault finding], by: [module 19, module 21]}
+  - {name: Small memories, terms: [memory management, memory constrained, resource constrained, memory footprint, limited resources], by: [module 9, step stack-size]}
+  - {name: Low power, terms: [low power, power consumption, battery powered, power management], by: [step low-power]}
+  - {name: Watchdogs and recovery, terms: [watchdog*, fault tolera*], by: [step watchdog, project sensor-hub]}
+  - {name: State machines, terms: [state machine*, FSM, FSMs], by: [module 8, project reaction-timer]}
+  - {name: Object-oriented programming, terms: [object oriented, OOP, OOD], by: [module 26, module 28]}
+  - {name: Testing, terms: [unit test*, integration test*, software test*, test driven, TDD, test cases, test plans, test procedures, hardware in the loop, HIL, verification and validation, V&V], by: [module 30, step test-double]}
+  - {name: Coding standards and static analysis, terms: [MISRA*, coding standard*, static analysis, static code analysis], by: [step misra, step static-analysis]}
+  - {name: Safety standards, terms: [DO-178*, IEC 61508, ISO 26262, IEC 62304, functional safety, safety critical], by: [step traceability, sprint 3], note: "In outline: what these standards ask for, and how a team works under them. You learn one of them properly on a project that has to meet it."}
+  - {name: Requirements and traceability, terms: [requirements analysis, requirements management, requirements engineering, software requirements, system requirements, traceability], by: [step traceability, sprint 1, office word]}
+  - {name: Code review, terms: [code review*, peer review*], by: [step code-review, sprint 1]}
+  - {name: Git and version control, terms: [git, GitHub, GitLab, Bitbucket, version control, source control, configuration management], by: [module 32]}
+  - {name: Agile teamwork, terms: [agile, scrum, kanban, sprint, sprints, backlog*, user stor*], by: [sprint 1, sprint 2, sprint 3]}
+  - {name: Microsoft Office, terms: [Microsoft Office, MS Office, Office applications, Office suite, Office 365, Microsoft 365], by: [office excel, office word, office powerpoint]}
+  - {name: Excel, terms: [Excel, spreadsheet*], by: [office practice, office excel]}
+  - {name: Word and technical documents, terms: [Word, technical writing, documentation, technical document*, design documents, technical report*], by: [office word]}
+  - {name: PowerPoint and presentations, terms: [PowerPoint, Powerpoint, presentations, presentation skills, design review*], by: [office powerpoint]}
+
+  - {name: A degree, terms: [bachelor*, "master's", masters, degree, degrees, BSc, BS, MSc, B.S., B.Sc], note: "If the ad adds \"or equivalent experience\", projects that you can show and explain are what you have to offer there."}
+  - {name: Years of work, terms: [years of experience, years experience, "years' experience", years of professional, years of relevant, years of hands on, years of industry, "year's experience", year of experience], note: No course replaces time in a job.}
+  - {name: Clearance or citizenship, terms: [clearance, citizen, citizens, citizenship]}
+  - {name: Embedded Linux, terms: [Linux, LINUX, linux, Yocto, Buildroot, device tree*, kernel module*, kernel driver*], note: "The site teaches microcontrollers, which run without Linux."}
+  - {name: Other real-time kernels, terms: [VxWorks, QNX, Zephyr, ThreadX, RTEMS, INTEGRITY], note: "The FreeRTOS modules teach the ideas that these share: tasks, priorities, queues and locks."}
+  - {name: Other chip families, terms: [STM32*, ESP32*, PIC, PIC32, AVR, MSP430, nRF*, NXP, TI], note: "The course uses the RP2040 of the Raspberry Pi Pico. Other chips have other registers, and the way to work from their datasheets is the same."}
+  - {name: CAN and other field buses, terms: [CAN, CANopen, CAN-FD, J1939, FlexRay, Modbus, RS-485, RS-232, RS-422, ARINC*, MIL-STD-1553]}
+  - {name: Networks, terms: [ethernet, TCP, TCP/IP, UDP, MQTT, network protocol*, networking, sockets]}
+  - {name: Wireless, terms: [bluetooth, BLE, wi-fi, Zigbee, LoRa*, cellular, wireless, RF]}
+  - {name: USB, terms: [USB]}
+  - {name: Schematics and circuit boards, terms: [schematic*, PCB*, Altium, KiCad, OrCAD, board layout, board bring up], note: "You build circuits from parts and holes here, and do not draw or read schematics."}
+  - {name: Soldering, terms: [solder*]}
+  - {name: FPGAs, terms: [FPGA*, VHDL, Verilog, SystemVerilog]}
+  - {name: Signal processing, terms: [DSP, DSPs, signal processing]}
+  - {name: Python and scripts, terms: [python, bash, perl, shell script*, scripting]}
+  - {name: Other languages, terms: [Java, Rust, Ada, "C#", .NET, JavaScript]}
+  - {name: Assembly language, terms: [assembly language*, assembler, assembly programming, ARM assembly]}
+  - {name: MATLAB and similar tools, terms: [matlab, simulink, labview]}
+  - {name: Debug probes, terms: [JTAG, SWD, J-Link, GDB, gdb], note: "The debugger in module 19 halts, steps and shows registers as one with a probe does. Connecting a probe to a real board is not part of the course."}
+  - {name: Build tools and automation, terms: [cmake, makefile*, Jenkins, Docker, CI, CI/CD, continuous integration, DevOps]}
+  - {name: Tracking tools, terms: [jira, Confluence, DOORS, Polarion, Azure DevOps], note: Sprint teaches how a team works and not one tool.}
+  - {name: Security, terms: [cybersecurity, cryptograph*, encryption, secure boot, TLS]}
+  - {name: Bootloaders and updates, terms: [bootloader*, boot loader*, firmware update*, OTA]}
+  - {name: Automotive software, terms: [AUTOSAR, ASPICE]}
+  - {name: Modelling languages, terms: [UML, SysML]}
+  - {name: Displays with a user interface, terms: [LVGL, Qt, GUI, GUIs]}
+  - {name: Algorithms and data structures, terms: [data structure*, algorithms], note: "The course builds ring buffers, tables and state machines, and does not treat the subject as a whole."}
+
+# Lines for a resume. Each one appears only when everything in "needs" is finished, and says that the hardware was simulated.
+resume:
+  - {needs: [project sensor-hub], text: "Built a multi-task sensor hub in C on FreeRTOS, on an emulated RP2040: one task for each sensor, a queue to a logging task, an alarm with a higher priority, and a watchdog that notices a hung task."}
+  - {needs: [project motor-speed-controller], text: "Built a motor speed controller in C on an emulated RP2040: PWM drive, speed measured without a sensor, and a PID controller that holds the target within 5 % in simulation."}
+  - {needs: [project data-logger], text: "Built a data logger in C on an emulated RP2040, with a ring buffer and a command line on the serial console."}
+  - {needs: [project thermostat], text: "Built a thermostat in C on an emulated RP2040: an I2C temperature sensor, a fan motor switched by a MOSFET, hysteresis, and a target set with a knob."}
+  - {needs: [project reaction-timer], text: "Built a reaction timer in C on an emulated RP2040, with a random delay, detection of early presses, and best and average times."}
+  - {needs: [module 22, module 23, module 24, module 25], text: "Practised real-time design with FreeRTOS: tasks, priorities, queues, mutexes and software timers. Found and cured a priority inversion with a simulated oscilloscope."}
+  - {needs: [module 10, module 11, module 12], text: "Wrote register-level C for GPIO, PWM and interrupts from the RP2040 datasheet, run on an emulated chip."}
+  - {needs: [module 15, module 16, module 17], text: "Wrote C for UART, I2C and SPI devices, among them a temperature sensor and an accelerometer, on a simulated bench."}
+  - {needs: [module 19, module 20, module 21], text: "Diagnosed faulty circuits and firmware on a simulated bench with a debugger, an oscilloscope, a logic analyzer and a multimeter."}
+  - {needs: [module 26, module 27, module 28], text: "Wrote an I2C sensor driver in C++ with an interface, RAII and a test double."}
+  - {needs: [module 30, module 31], text: "Wrote tests for firmware, and repaired C code against MISRA C rules, compiler warnings and written requirements."}
+  - {needs: [sprint 1, sprint 2, sprint 3], text: "Worked through three two-week sprints with a simulated Agile team: refining and estimating stories, planning to a capacity, code review, defects and retrospectives."}
+  - {needs: [office excel], text: "Analysed a test log in Excel with formulas, lookups, a pivot table and a labelled chart."}
+  - {needs: [office word], text: "Revised a requirements document in Word with heading styles, a table of contents, captions and tracked changes."}
+  - {needs: [office powerpoint], text: "Made a design-review deck in PowerPoint with measured results and speaker notes."}
+
+# Interview practice. "points" are what a good answer has in it, and "by" is where to read up on it.
+questions:
+  - id: tell-project
+    prompt: Tell me about something that you built.
+    points:
+      - What it does, in one sentence that anyone can follow.
+      - The hardest problem in it, and how you found the cause.
+      - Something that you measured, with its number.
+      - What you would do differently now.
+      - That the hardware was simulated, unless you also ran it on a real board. Say so before they ask.
+    by: [project reaction-timer, project thermostat, project motor-speed-controller, project data-logger, project sensor-hub]
+  - id: dead-board
+    prompt: A board that worked yesterday does nothing today. How do you find out why?
+    points:
+      - Look and ask first. What changed since yesterday?
+      - Measure the supply voltage at the chip, not only at the plug.
+      - Split the problem in halves. Does a known good program run on it? Does the program run on another board?
+      - Change one thing at a time, and write down what you saw.
+      - Prove the cause by making the fault come back.
+    by: [module 20, module 21]
+  - id: count-in-interrupt
+    prompt: An interrupt handler counts pulses. The main loop prints the count each second, then sets it to 0. What can go wrong?
+    points:
+      - A pulse that comes between the read and the clear is lost.
+      - The count has to be volatile, or the compiler may keep an old copy in a register.
+      - Volatile alone does not cure the race. Reading and clearing have to be one step.
+      - The cure is a short critical section, or a count that is never cleared and a difference in the main loop.
+    by: [step volatile, module 12]
+  - id: led-resistor
+    prompt: How do you choose the resistor for an LED on a microcontroller's pin?
+    points:
+      - Take the supply voltage minus the voltage of the LED. That is what is left for the resistor.
+      - Divide it by the current that you want. With 3.3 V, a red LED at about 1.9 V and 4 mA it is 350 ohm, so 330 is near enough.
+      - Check the current against the limits of the pin and of the LED.
+      - For more current than the pin may give, use a transistor.
+    by: [module 1, step transistor]
+  - id: missed-deadline
+    prompt: The most important task misses its deadline now and then, although the processor is idle half of the time. What do you look at?
+    points:
+      - Average load says nothing about the worst case.
+      - Whether the task waits for a lock that a less important task holds, which is priority inversion.
+      - How long interrupts and critical sections keep it from running.
+      - Measure it. Set a pin at the start and the end of the work, and look at it with a scope.
+    by: [module 22, step priority-inversion]
+  - id: new-sensor
+    prompt: You get a sensor that you have never used, and its datasheet. What do you do first?
+    points:
+      - Check the supply voltage and the levels of its pins before you connect anything.
+      - Find the bus, the address or the mode, and the pull-ups that it needs.
+      - Read one register whose value is known, such as an identity register, before anything else.
+      - Watch that first exchange with a logic analyzer.
+      - Only then write the driver, and decide what it does when the sensor does not answer.
+    by: [step datasheet-page, module 16, module 17, module 28]
+  - id: crash-after-hours
+    prompt: A device runs well for hours, and then it crashes. What do you suspect?
+    points:
+      - Something that runs out slowly, such as a heap that breaks into pieces, or a stack that is only just large enough.
+      - A counter that overflows. Work out what overflows after that time.
+      - A race that needs two rare things at one moment.
+      - Leave evidence for the next time. Save the registers of the fault and the reason for the reset.
+    by: [module 6, module 9, step stack-size, step hard-fault]
+  - id: teammate-disagrees
+    prompt: In a review you find a bug, and the author is sure that there is none. What do you do?
+    points:
+      - Talk about the code and not about the person.
+      - Show an input that makes it fail, best as a test.
+      - Be ready to be wrong, and ask what you do not see.
+      - If you still disagree, bring in a third person before the change goes in.
+    by: [step code-review, sprint 1]
+  - id: late-story
+    prompt: Halfway through a sprint you see that your story will not be finished. What do you do?
+    points:
+      - Say so today and not on the last day.
+      - Say what is done, what is left and what is in the way.
+      - Offer choices, such as help from someone, or a smaller story that still meets the sprint's goal.
+      - Do not save time by leaving out the tests.
+      - Bring it up in the retrospective, so that the next estimate is better.
+    by: [sprint 1, sprint 2]
+  - id: requirement-met
+    prompt: How do you show that a requirement is met?
+    points:
+      - It first has to be one that can be tested, with a number and a condition.
+      - Each requirement has a test, and the test names the requirement.
+      - The result is kept with the version of the software that was tested.
+      - A table from requirements to tests shows what is not proven yet.
+    by: [step traceability, module 30, office word]
+  - id: do-not-know
+    prompt: What do you say when you do not know the answer to a question?
+    points:
+      - That you do not know. A guess that is sold as knowledge is easy to hear.
+      - What you do know that is close to it.
+      - How you would find out, such as which chapter of the datasheet or which experiment.
+    by: []
