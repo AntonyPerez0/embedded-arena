@@ -6,9 +6,10 @@ export type Thermal = { perWatt: number; seconds: number; limit: number };
 
 const JUNCTION = 135;
 export const THERMAL: Partial<Record<Kind | "pin", Thermal>> = {
-  led: { perWatt: 300, seconds: 0.9, limit: JUNCTION },
-  rgb: { perWatt: 300, seconds: 0.9, limit: JUNCTION },
-  digit: { perWatt: 300, seconds: 0.9, limit: JUNCTION },
+  // A single 5 mm package has little to lose heat through: about 500 degrees for a watt, so a red one straight across 3.3 V burns out.
+  led: { perWatt: 500, seconds: 0.9, limit: JUNCTION },
+  rgb: { perWatt: 500, seconds: 0.9, limit: JUNCTION },
+  digit: { perWatt: 500, seconds: 0.9, limit: JUNCTION },
   // A quarter-watt resistor may get 85 degrees warmer at its rating. Its lacquer burns at some four times that.
   resistor: { perWatt: 340, seconds: 6, limit: 340 },
   diode: { perWatt: 300, seconds: 2, limit: 155 },

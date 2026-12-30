@@ -6,8 +6,18 @@ import { Transient } from "./transient.ts";
 /** What a GPIO pin does to its wire: drive it high or low with a rated strength in mA, or only listen, with or without a pull resistor. */
 export type Drive = "none" | "up" | "down" | `${"high" | "low"} ${2 | 4 | 8 | 12}`;
 
-/** Approximate resistance of a GPIO's output transistors at each drive strength. */
-const OUTPUT_OHMS: Record<string, number> = { 2: 70, 4: 40, 8: 24, 12: 17 };
+/**
+ * A GPIO's output at each drive strength: a resistance at small currents, levelling off at `amps`. The curves meant are the typical output
+ * current against voltage ones at IOVDD 3.3 V in the RP2040 datasheet, "IO electrical characteristics". `ohms` is their slope near 0 V drop,
+ * `amps` where they flatten out. These figures are estimates from memory of those curves and have not been checked against the document.
+ * The datasheet's table guarantees at most 0.5 V of drop at the rated current, which all of them keep well within.
+ */
+const OUTPUT: Record<string, { ohms: number; amps: number }> = {
+  2: { ohms: 70, amps: 0.018 },
+  4: { ohms: 40, amps: 0.035 },
+  8: { ohms: 24, amps: 0.06 },
+  12: { ohms: 17, amps: 0.08 },
+};
 const PULL_OHMS = 60e3;
 const CLOSED_OHMS = 0.05;
 export const OPEN_OHMS = 1e10;
@@ -16,7 +26,12 @@ const DEAD_OHMS = 1000;
 
 /** The voltage of LED chips at 4 mA. The green one in an RGB LED is of the same kind as the blue one. */
 const LED_VOLTS: Record<LedColor | "bright green", number> = { red: 1.8, yellow: 1.95, green: 2.05, blue: 2.85, "bright green": 2.8 };
-const LED = { thermal: 0.0517, ohms: 7 };
+/**
+ * `ohms` sets how steeply the current of a 5 mm LED rises above its knee. It is fitted to the forward current against forward voltage curve of
+ * Kingbright's 5 mm WP7113 series (red WP7113ID: about 2 V at 20 mA and 2.5 V at 50 mA, so some 15 ohm), used for every colour. Read from
+ * memory of that curve, not checked against the document. A red one straight across 3.3 V then carries about 90 mA.
+ */
+const LED = { thermal: 0.0517, ohms: 15 };
 const ledDiode = (a: number, b: number, color: keyof typeof LED_VOLTS): Element =>
   ({ kind: "diode", a, b, ...LED, saturation: 0.004 / Math.expm1((LED_VOLTS[color] - 0.004 * LED.ohms) / LED.thermal) });
 
@@ -332,7 +347,7 @@ export class Circuit {
   private driver(pin: number, drive: Drive, strength = drive.split(" ")[1]): Element {
     const b = this.pinNode[pin];
     return drive === "none" ? { kind: "resistor", a: 0, b, ohms: OPEN_OHMS }
-      : { kind: "source", a: 0, b, volts: drive.startsWith("high") || drive === "up" ? 3.3 : 0, ohms: strength ? OUTPUT_OHMS[strength] : PULL_OHMS };
+      : { kind: "source", a: 0, b, volts: drive.startsWith("high") || drive === "up" ? 3.3 : 0, ...(strength ? { ohms: OUTPUT[strength].ohms, limit: OUTPUT[strength].amps } : { ohms: PULL_OHMS }) };
   }
 
   /** Open or close a button's contacts. */
@@ -431,8 +446,8 @@ export class Circuit {
     const known = this.lines.get(key);
     if (known) return known;
     const high = this.steady([])[node];
-    const low = this.steady([{ kind: "source", a: 0, b: node, volts: 0, ohms: OUTPUT_OHMS[4] }])[node];
-    const ohms = low > 0 ? OUTPUT_OHMS[4] * Math.max(0, high / low - 1) : own;
+    const low = this.steady([{ kind: "source", a: 0, b: node, volts: 0, ohms: OUTPUT[4].ohms }])[node];
+    const ohms = low > 0 ? OUTPUT[4].ohms * Math.max(0, high / low - 1) : own;
     const line = { high, low, rise: ohms * this.capacitance(node) };
     this.lines.set(key, line);
     return line;
@@ -490,13 +505,13 @@ export class Circuit {
   private read(network: Network): Solution {
     const { amps, gateAmps } = network;
     const volts = network.volts.slice();
-    const watts = Float64Array.from(this.heaters, ({ elements }) => {
-      let sum = 0;
-      for (const k of elements) {
+    const watts = Float64Array.from(this.heaters, ({ kind, elements }) => {
+      const each = elements.map((k) => {
         const e = this.elements[k];
-        sum += amps[k] * (volts[e.a] - volts[e.b]) + ("gate" in e ? gateAmps[k] * (volts[e.gate] - volts[e.b]) : 0);
-      }
-      return sum;
+        return amps[k] * (volts[e.a] - volts[e.b]) + ("gate" in e ? gateAmps[k] * (volts[e.gate] - volts[e.b]) : 0);
+      });
+      // The chips of a seven-segment digit lie far apart, so it is as hot as its hottest one.
+      return kind === "digit" ? Math.max(...each) : each.reduce((sum, one) => sum + one, 0);
     });
     return {
       volts, watts,

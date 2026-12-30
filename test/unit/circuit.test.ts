@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { addPart, addWire, emptyBoard, findHole, remove, type Board, type LedColor } from "../../src/circuit/board.ts";
-import { Circuit } from "../../src/circuit/circuit.ts";
+import { Circuit, type Drive } from "../../src/circuit/circuit.ts";
 import { solve, type Element } from "../../src/circuit/solver.ts";
 
 const wire = (board: Board, from: string, to: string) => addWire(board, "red", [findHole(board, from), findHole(board, to)]);
@@ -61,6 +61,12 @@ describe("solver", () => {
     expect(amps[3] + amps[6] - amps[5]).toBeCloseTo(amps[2], 7);
     expect(amps[4]).toBeCloseTo(amps[3], 7);
     expect(amps[2]).toBeGreaterThan(0.01);
+  });
+
+  test("a source with a limit levels off towards it, and the search still arrives when it is far beyond", () => {
+    const into = (volts: number) => solve(2, [{ kind: "source", a: 0, b: 1, volts, ohms: 40, limit: 0.01 }, { kind: "resistor", a: 1, b: 0, ohms: 1000 }]).volts[1];
+    expect(into(100)).toBeCloseTo(10, 4);
+    expect(into(-100)).toBeCloseTo(-10, 4);
   });
 
   test("a node that nothing holds is at ground", () => {
@@ -134,7 +140,7 @@ describe("a board's circuit", () => {
     expect(rising).toEqual([...rising].sort((a, b) => a - b));
     expect(new Set(rising).size).toBe(4);
     expect(rising[1]).toBeGreaterThan(0.004);
-    expect(circuit.pinVolts(15)).toBeCloseTo(3.3 - 17 * rising[3], 6);
+    expect(circuit.pinVolts(15)).toBeCloseTo(3.3 - 17 * 0.08 * Math.atanh(rising[3] / 0.08), 6);
     expect([...circuit.solution.leds]).toEqual([rising[3], 0]);
     circuit.drive(15, "up");
     expect(amps()).toBeGreaterThan(1e-5);
@@ -143,6 +149,48 @@ describe("a board's circuit", () => {
     expect(amps()).toBeCloseTo(0, 9);
     circuit.drive(15, "none");
     expect(amps()).toBeLessThan(1e-9);
+  });
+
+  test("a red LED straight across 3V3 carries what a real 5 mm one does, 60 to 130 mA", () => {
+    const bare = wire(wire(addPart(emptyBoard(), { kind: "led", color: "red" }, ["e29", "e30"]), "3V3", "a29"), "a30", "GND");
+    expect(led(bare)).toBeGreaterThan(0.06);
+    expect(led(bare)).toBeLessThan(0.13);
+  });
+
+  test("a shorted pin gives no more than its drive strength lets through, whether it drives high or sinks", () => {
+    const short = (to: string, drive: Drive) => {
+      const circuit = new Circuit(wire(emptyBoard(), "GP15", to));
+      circuit.drive(15, drive);
+      return Number(/^Pin GP15 carries (\d+) mA/.exec(circuit.solution.faults[0])![1]);
+    };
+    const strengths = [2, 4, 8, 12] as const;
+    expect(strengths.map((mA) => short("GND", `high ${mA}`))).toEqual([18, 34, 59, 79]);
+    expect(strengths.map((mA) => short("3V3", `low ${mA}`))).toEqual([18, 34, 59, 79]);
+  });
+
+  test("a pin straight into a transistor's base at 4 mA gives nearly all it can, and no more", () => {
+    let board = addPart(emptyBoard(), { kind: "npn" }, ["a40", "a41", "a42"]);
+    board = wire(wire(board, "GP15", "b41"), "b40", "GND");
+    const circuit = new Circuit(board);
+    circuit.drive(15, "high 4");
+    expect(circuit.pinVolts(15)).toBeLessThan(1.2);
+    expect(circuit.solution.faults).toEqual([expect.stringMatching(/^Pin GP15 carries 3[345] mA/)]);
+  });
+
+  test("at a small current a pin drops what its drive strength's resistance makes of it", () => {
+    const circuit = new Circuit(wire(wire(addPart(emptyBoard(), { kind: "resistor", ohms: 10000 }, ["e25", "e29"]), "GP15", "a25"), "a29", "GND"));
+    const ohms = ([2, 4, 8, 12] as const).map((mA) => {
+      circuit.drive(15, `high ${mA}`);
+      return (3.3 - circuit.pinVolts(15)) / circuit.solution.amps.get("r1")!;
+    });
+    expect(ohms.map(Math.round)).toEqual([70, 40, 24, 17]);
+  });
+
+  test("two pins that fight meet half way", () => {
+    const circuit = new Circuit(wire(emptyBoard(), "GP2", "GP3"));
+    circuit.drive(2, "high 4");
+    circuit.drive(3, "low 4");
+    expect(circuit.pinVolts(2)).toBeCloseTo(1.65, 6);
   });
 
   test("pins read each other through a wire, and a free pin reads itself", () => {
@@ -187,7 +235,7 @@ describe("a board's circuit", () => {
     const direct = new Circuit(wire(wire(addPart(emptyBoard(), { kind: "led", color: "red" }, ["e29", "e30"]), "GP15", "a29"), "a30", "GND"));
     expect(direct.solution.faults).toEqual([]);
     direct.drive(15, "high 4");
-    expect(direct.solution.faults).toEqual([expect.stringMatching(/^The red LED led1 carries 3\d mA/), expect.stringMatching(/^Pin GP15 carries 3\d mA\. A pin of the Pico is made for 12 mA/)]);
+    expect(direct.solution.faults).toEqual([expect.stringMatching(/^The red LED led1 carries 2\d mA/), expect.stringMatching(/^Pin GP15 carries 2\d mA\. A pin of the Pico is made for 12 mA/)]);
 
     const small = (pin: string, ohms: number) => new Circuit(wire(wire(addPart(emptyBoard(), { kind: "resistor", ohms }, ["e25", "e29"]), pin, "a25"), "a29", "GND")).solution.faults;
     expect(small("3V3", 47)).toEqual([]);

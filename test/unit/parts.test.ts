@@ -38,8 +38,20 @@ describe("light", () => {
     expect(["j44", "j43", "j41", "j40"].map((hole) => lit(supplied([[{ kind: "digit" }, holesAt({ kind: "digit" }, "e40")!], [R(330), [hole, "j50"]]], 3.3, "i50", "d42")))).toEqual([["digit1.b"], ["digit1.a"], ["digit1.f"], ["digit1.g"]]);
   });
 
+  test("a digit is as hot as its hottest segment: one straight across the supply burns it, eight at their rating do not", () => {
+    const heat = (volts: number, wires: [Spec, Hole[]][]) => {
+      const circuit = supplied([[{ kind: "digit" }, holesAt({ kind: "digit" }, "e40")!], ...wires], volts, "b50", "d42");
+      return circuit.solution.watts[circuit.heaters.findIndex(({ id }) => id === "digit1")] * THERMAL.digit!.perWatt;
+    };
+    expect(heat(3.3, [[R(0.1), ["d40", "a50"]]])).toBeGreaterThan(THERMAL.digit!.limit);
+    const feed: [string, string][] = [["a40", "a50"], ["a41", "c50"], ["a43", "d50"], ["a44", "e50"], ["b50", "a52"], ["j44", "b52"], ["j43", "c52"], ["j41", "d52"], ["e52", "a53"], ["j40", "b53"]];
+    const lit = supplied([[{ kind: "digit" }, holesAt({ kind: "digit" }, "e40")!]], 2.12, "e53", "d42", feed);
+    expect([...lit.solution.leds].filter((amps) => amps > 0.019)).toHaveLength(8);
+    expect(lit.solution.watts[lit.heaters.findIndex(({ id }) => id === "digit1")] * THERMAL.digit!.perWatt).toBeLessThan(THERMAL.digit!.limit);
+  });
+
   test("says when the chips inside carry too much", () => {
-    const circuit = supplied([[{ kind: "rgb" }, row("a", 40, 4)]], 2.1, "b40", "b41");
+    const circuit = supplied([[{ kind: "rgb" }, row("a", 40, 4)]], 2.2, "b40", "b41");
     expect(circuit.solution.leds[0]).toBeGreaterThan(0.02);
     expect(circuit.solution.faults).toEqual([expect.stringMatching(/^One of the LEDs in the RGB LED rgb1 carries \d\d mA\. Each is made for 20 mA/)]);
   });
@@ -452,6 +464,11 @@ describe("pins", () => {
     expect(line([], [], "up")).toEqual({ high: 3.3, low: 0, rise: 60e3 * 6e-12 });
     expect(line([], [["GP4", "a30"]], "none").high).toBeLessThan(0.01);
     expect(strong.low).toBeCloseTo((3.3 * 40) / 4740, 4);
+    // A pull-up stronger than the pin still counts as what it is, and a line that is joined to ground stays there.
+    const stiff = line([[R(22), ["e30", "e34"]]], [["GP4", "a30"], ["3V3", "a34"]], "none");
+    expect(stiff.rise * 1e9).toBeCloseTo(22 * 27e-3, 2);
+    expect(line([], [["GP4", "GND"]], "none")).toEqual({ high: 0, low: 0, rise: expect.any(Number) });
+    expect(line([], [["GP4", "GND"]], "none").rise).toBeGreaterThan(0);
   });
 });
 
@@ -465,7 +482,7 @@ describe("heat", () => {
 
   test("destroys what is far over its rating, and leaves alone what is near it", () => {
     const survives = (kind: keyof typeof THERMAL, watts: number) => watts * THERMAL[kind]!.perWatt < THERMAL[kind]!.limit;
-    expect([survives("led", 0.02 * 2), survives("led", 0.44), survives("led", 0.46)]).toEqual([true, true, false]);
+    expect([survives("led", 0.02 * 2), survives("led", 0.26), survives("led", 0.28)]).toEqual([true, true, false]);
     expect([survives("resistor", 0.25), survives("resistor", 0.99), survives("resistor", 1.01)]).toEqual([true, true, false]);
     expect([survives("diode", 0.5), survives("diode", 0.53)]).toEqual([true, false]);
     expect([survives("npn", 0.625), survives("npn", 0.7)]).toEqual([true, false]);
@@ -473,7 +490,7 @@ describe("heat", () => {
     expect([survives("electrolytic", 1.49), survives("electrolytic", 1.51)]).toEqual([true, false]);
     expect([survives("pin", 0.099), survives("pin", 0.101)]).toEqual([true, false]);
     expect(Object.entries(THERMAL).map(([kind, { perWatt, seconds, limit }]) => [kind, perWatt, seconds, limit].join(" "))).toEqual([
-      "led 300 0.9 135", "rgb 300 0.9 135", "digit 300 0.9 135", "resistor 340 6 340", "diode 300 2 155", "npn 200 2 135", "mosfet 62 15 155", "electrolytic 60 1.5 90", "pin 1000 0.02 100",
+      "led 500 0.9 135", "rgb 500 0.9 135", "digit 500 0.9 135", "resistor 340 6 340", "diode 300 2 155", "npn 200 2 135", "mosfet 62 15 155", "electrolytic 60 1.5 90", "pin 1000 0.02 100",
     ]);
   });
 

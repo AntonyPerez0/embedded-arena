@@ -6,8 +6,8 @@ export type Element =
   | { kind: "resistor"; a: number; b: number; ohms: number }
   /** A junction (Shockley's equation) in series with a resistance. */
   | { kind: "diode"; a: number; b: number; saturation: number; thermal: number; ohms: number }
-  /** Pulls node b towards `volts` above node a through a resistance. */
-  | { kind: "source"; a: number; b: number; volts: number; ohms: number }
+  /** Pulls node b towards `volts` above node a through a resistance. With a `limit`, the current levels off towards that many amps either way. */
+  | { kind: "source"; a: number; b: number; volts: number; ohms: number; limit?: number }
   /** Holds node b at `volts` above node a behind a resistance. It gives at most `limit` amps, and takes none back. */
   | { kind: "supply"; a: number; b: number; volts: number; ohms: number; limit: number }
   /** Carries nothing while the voltage from a to b is between `low` and `high`, and is a resistance beyond them. */
@@ -48,6 +48,11 @@ function branch(e: Exclude<Element, { gate: number }>, v: number, out: { amps: n
     case "source":
       out.siemens = 1 / e.ohms;
       out.amps = (v + e.volts) * out.siemens;
+      if (e.limit !== undefined) {
+        const level = Math.tanh(out.amps / e.limit);
+        out.amps = e.limit * level;
+        out.siemens *= 1 - level * level;
+      }
       return;
     case "supply":
       out.amps = (v + e.volts) / e.ohms;

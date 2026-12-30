@@ -151,7 +151,7 @@ describe("why an LED is dark, on the real circuit", () => {
   });
 
   test("an LED with no resistor, and a short, stop the check with what happened", () => {
-    expect(reason(real(["led red d29 d30", "wire red 3V3 a29", "wire black GND a30"], [{ wait: 3000 }, { lit: "red" }]))).toContain("carries 188 mA");
+    expect(reason(real(["led red d29 d30", "wire red 3V3 a29", "wire black GND a30"], [{ wait: 3000 }, { lit: "red" }]))).toContain("carries 93 mA");
     expect(reason(real(["wire red 3V3 GND"], [{ wait: 100 }, { quiet: 1 }]))).toContain("3V3 is shorted to ground");
   });
 
