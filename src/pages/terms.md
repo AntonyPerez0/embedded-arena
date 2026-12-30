@@ -90,11 +90,11 @@ The site's own files and the compiler are kept in the browser's cache, so they w
 
 **What you choose to share.** The progress file that you can export on the Profile page holds the same progress, the pasted job ad included, but not your answer to these terms. Anyone who has the file can read it, so be careful whom you give it to.
 
-**Hosting.** The site is hosted on GitHub Pages and delivered through Cloudflare. As with any website, they receive your IP address and your browser's name and version when it loads a page, and use them to deliver and protect the site: see [GitHub's](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [Cloudflare's](https://www.cloudflare.com/privacypolicy/) privacy statements.
+**Hosting.** The site is hosted on GitHub Pages. As with any website, GitHub receives your IP address and your browser's name and version when it loads a page, and uses them to deliver and protect the site: see [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 **Report a problem.** This link opens a new issue on GitHub. The site fills nothing in. What you submit there is public.
 
-**Email.** If you email {EMAIL}, the author receives your address and what you write. Cloudflare forwards the message to the author's inbox. What you send is used only to answer you and deal with your report. The legal basis is the author's legitimate interest in running the site safely and answering people. Emails are deleted within 12 months after the matter is closed, unless the law or an ongoing dispute requires keeping them longer. You can ask to see or delete your emails at any time. If you live in the EU, the EEA or the UK, you can also complain to your data protection authority.
+**Email.** If you email {EMAIL}, the author receives your address and what you write. Cloudflare forwards the message to the author's inbox: see [Cloudflare's privacy statement](https://www.cloudflare.com/privacypolicy/). What you send is used only to answer you and deal with your report. The legal basis is the author's legitimate interest in running the site safely and answering people. Emails are deleted within 12 months after the matter is closed, unless the law or an ongoing dispute requires keeping them longer. You can ask to see or delete your emails at any time. If you live in the EU, the EEA or the UK, you can also complain to your data protection authority.
 
 **Other sites.** The links to the other Arena sites, and all other links that leave this site, lead to sites with their own terms and privacy rules.
 

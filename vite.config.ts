@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 import { parse } from "yaml";
 import type { Plugin } from "vite";
+import { addresses } from "./scripts/addresses.mjs";
 import { licenseFiles } from "./scripts/licenses.mjs";
 
 /** The course files in content/ become modules that hold their data. */
@@ -22,6 +23,20 @@ const licenses: Plugin = {
   },
 };
 
+/** Copies of index.html, so that a host of plain files answers for every address: a page's own with success, any other with "not found". */
+const COPIES = new Set(["404.html", ...addresses().map((path) => `${path}index.html`)]);
+const copies: Plugin = {
+  name: "copies",
+  apply: "build",
+  writeBundle({ dir }) {
+    const page = readFileSync(join(dir!, "index.html"));
+    for (const path of COPIES) {
+      mkdirSync(dirname(join(dir!, path)), { recursive: true });
+      writeFileSync(join(dir!, path), page);
+    }
+  },
+};
+
 /** Writes the service worker (src/sw.js) with the files of this build, each with the hash of what is in it. */
 const offline: Plugin = {
   name: "offline",
@@ -31,7 +46,7 @@ const offline: Plugin = {
     for (const entry of readdirSync(dir!, { recursive: true, withFileTypes: true })) {
       const file = join(entry.parentPath, entry.name);
       const path = relative(dir!, file).split(sep).join("/");
-      if (!entry.isFile() || path.startsWith("toolchain/") || path === "sw.js") continue;
+      if (!entry.isFile() || path.startsWith("toolchain/") || path === "sw.js" || COPIES.has(path)) continue;
       const isLater = path.startsWith("bench/") || path.startsWith("licenses/") || /^assets\/scene-[^/]+\.js$/.test(path);
       lists[isLater ? "LATER" : "FIRST"][path] = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 12);
     }
@@ -41,7 +56,7 @@ const offline: Plugin = {
 
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/",
-  plugins: [react(), yaml, licenses, offline],
+  plugins: [react(), yaml, licenses, copies, offline],
   worker: { format: "es" },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
   test: {

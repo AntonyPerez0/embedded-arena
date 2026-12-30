@@ -36,6 +36,7 @@ Vite, React 19 and TypeScript in strict mode. three.js for the Bench, used direc
 | `public/toolchain/` | Not in git. `scripts/copy-toolchain.mjs` fills it for the site at install. |
 | `public/bench/` | The studio light (HDR) and wood textures, CC0 from Poly Haven. |
 | `public/home/` | The home page's picture, taken of the Bench with `npm run shot`. Take it again when the Bench looks different. |
+| `.github/workflows/deploy.yml`, `scripts/addresses.mjs` | Tests each change to `main` and publishes it on GitHub Pages, in the folder `BASE_PATH`. That host only answers for files that exist, so the build puts a copy of `index.html` at the address of every page and in `404.html`. |
 | `src/lib/page-titles.js` | The site's name, the author's address and the repository, for all pages. |
 | `src/App.tsx` | The routes and the shell. `src/state/store.ts` is the saved progress, and `backup.ts` puts it into a file and back. |
 
@@ -59,4 +60,4 @@ The simulated board runs at 24 MHz, not the Pico's usual 125, so that a browser 
 | `npm run build && npm run test:e2e` | drives the built site in Chromium and runs axe; add a journey for each thing a learner can do. Journeys start with the terms accepted, but for those named "agreement". An argument picks journeys by name. Journeys that only use the panels open the Bench without WebGL, which is quicker and proves that the panels are enough |
 | `npm run shot -- /bench out.png` | a picture of a page. **Look at it.** For anything visual, take pictures from several angles, compare them with the real object, and improve until they hold up. `--eval` can move the camera or press things first. On the Bench, `window.bench` does that: `--eval "bench.board({...}).then(() => bench.settle()).then(() => bench.light({led1: 0.004})).then(() => bench.camera([20,45,85], [0,12,3], 24))"`. Its methods are described in `src/pages/Bench.tsx` |
 
-Playwright and Chromium are on the machine already. Never install them. WebGL there is drawn in software, so it is slow: judge how it looks, not its frame rate, and keep scene work in tests small.
+Playwright and Chromium are on the machine already. Never install them. Only the workflow on GitHub, which starts on an empty machine, does. WebGL there is drawn in software, so it is slow: judge how it looks, not its frame rate, and keep scene work in tests small.

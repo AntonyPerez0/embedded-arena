@@ -171,6 +171,22 @@ const atPrivacy = (page) => page.waitForFunction(() => {
   return top >= document.querySelector(".topbar").getBoundingClientRect().bottom && top < 200;
 });
 
+/** Waits until the service worker is at work and has kept a file for each pattern. */
+async function keepsFiles(page, patterns) {
+  // Not with waitForFunction: it takes the promise of an async function for a yes.
+  for (const end = Date.now() + 60_000; ; await page.waitForTimeout(250)) {
+    const { state, kept } = await page.evaluate(async () => {
+      const active = (await navigator.serviceWorker.getRegistration())?.active;
+      if (!active) return { state: "missing", kept: [] };
+      const root = new URL("./", active.scriptURL).href;
+      return { state: active.state, kept: (await (await caches.open("embedded-arena-site")).keys()).map(({ url }) => url.replace(root, "").replace(/\?.*/, "")) };
+    });
+    const missing = patterns.filter((pattern) => !kept.some((path) => pattern.test(path)));
+    if (state === "activated" && missing.length === 0) return;
+    assert.ok(Date.now() < end, `the service worker is ${state}, and has not kept ${missing.join(", ")}`);
+  }
+}
+
 const journeys = {
   async "the home page opens, and the theme choice survives a reload"(page, url) {
     await page.goto(`${url}/`);
@@ -185,6 +201,22 @@ const journeys = {
   async "an unknown address says so"(page, url) {
     await page.goto(`${url}/no-such-page/`);
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  },
+  // The server of these tests answers every address with the site. GitHub Pages only does it for the files that exist.
+  async "addresses: every page that the site links to is a file of its own"(page, url) {
+    const dist = new URL("../dist/", import.meta.url);
+    const read = (name) => readFileSync(new URL(name, dist), "utf8");
+    const linked = new Set();
+    for (const path of ["", "learn/", "projects/", "office/", "career/"]) {
+      await page.goto(`${url}/${path}`);
+      await page.locator("main h1").waitFor();
+      for (const href of await page.locator("a[href]").evaluateAll((all) => all.map((a) => a.href.replace(/[?#].*/, "")))) if (href.startsWith(`${url}/`) && href.endsWith("/")) linked.add(href.slice(url.length + 1));
+    }
+    assert.ok(linked.size > 150, `only ${linked.size} links were found`);
+    for (const path of [...linked, ...KINDS.filter((kind) => kind !== "nowhere/")]) assert.equal(read(`${path}index.html`), read("index.html"), path);
+    assert.equal(read("404.html"), read("index.html"));
+    // The copies are not part of what the first visit downloads.
+    assert.doesNotMatch(read("sw.js").split("\n", 2).join(), /\/index\.html"|"404\.html"/);
   },
   async "home: it leads to every part of the site, and needs little code"(page, url) {
     const code = [];
@@ -325,15 +357,26 @@ const journeys = {
   async "offline: the site, the compiler and the 3D view open again without a server"(page, _, problems) {
     const site = await serve();
     try {
-      // The Bench is the first page here, so its files arrive before there is a service worker.
+      // The Bench is the first page here, so it asks for files before there is a service worker. The 3D view's code is asked for just
+      // before the worker is registered, and arrives when the worker has long been at work.
+      await page.addInitScript(() => {
+        const { register } = ServiceWorkerContainer.prototype;
+        const asked = new Promise((done) => (window.letWorkerStart = done));
+        ServiceWorkerContainer.prototype.register = async function (...rest) {
+          await asked;
+          return register.apply(this, rest);
+        };
+      });
+      await page.route("**/assets/scene-*.js", async (route) => {
+        await page.evaluate(() => window.letWorkerStart());
+        await page.waitForFunction(() => navigator.serviceWorker.controller);
+        await page.waitForTimeout(500);
+        await route.continue();
+      });
       await openBench(page, site.url);
       await page.getByRole("button", { name: /and run$/ }).click();
       await page.getByText("Running in real time.").or(page.getByText(/of real speed/)).waitFor({ timeout: 90_000 });
-      await page.waitForFunction(async () => {
-        const { active } = await navigator.serviceWorker.ready;
-        const kept = (await (await caches.open("embedded-arena-site")).keys()).map(({ url }) => new URL(url).pathname);
-        return active.state === "activated" && ["/bench/studio.hdr", "/bench/wood_diff.jpg", "/index.html"].every((path) => kept.includes(path)) && kept.some((path) => path.startsWith("/assets/scene-"));
-      }, null, { polling: 250 });
+      await keepsFiles(page, [/^bench\/studio\.hdr$/, /^bench\/wood_diff\.jpg$/, /^index\.html$/, /^assets\/scene-/]);
     } finally {
       await site.close();
     }
@@ -482,10 +525,7 @@ const journeys = {
     const site = await serve();
     try {
       await page.goto(`${site.url}/`);
-      await page.waitForFunction(async () => {
-        const { active } = await navigator.serviceWorker.ready;
-        return active.state === "activated";
-      }, null, { polling: 250 });
+      await keepsFiles(page, [/^index\.html$/]);
     } finally {
       await site.close();
     }
@@ -1439,7 +1479,7 @@ int main(void) {
     for (const path of ["", "learn/", "learn/closed-loop/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/excel-pivot/", "career/", "profile/", "bench/", "terms/", "nowhere/"]) {
       await page.goto(`${url}/${path}`);
       const to = Object.fromEntries(await Promise.all([["Source on GitHub"], ["Report a problem"], ["Contact"], ["Terms and privacy"]].map(async ([name]) => [name, await link(name).getAttribute("href")])));
-      assert.deepEqual(to, { "Source on GitHub": REPO_URL, "Report a problem": `${REPO_URL}/issues/new`, Contact: `mailto:${CONTACT_EMAIL}`, "Terms and privacy": "/terms/" }, `/${path}`);
+      assert.deepEqual(to, { "Source on GitHub": REPO_URL, "Report a problem": `${REPO_URL}/issues/new`, Contact: `mailto:${CONTACT_EMAIL}`, "Terms and privacy": `${new URL(url).pathname.replace(/\/$/, "")}/terms/` }, `/${path}`);
     }
     await page.goto(`${url}/profile/`);
     await link("Terms and privacy").click();
@@ -1492,7 +1532,7 @@ int main(void) {
     const sent = [];
     context.on("request", (request) => {
       if (request.url().startsWith("data:")) return;
-      if (new URL(request.url()).origin !== url) outside.push(request.url());
+      if (new URL(request.url()).origin !== new URL(url).origin) outside.push(request.url());
       if (request.method() !== "GET" || request.postData()) sent.push(request.url());
     });
     page.on("websocket", (socket) => outside.push(socket.url()));

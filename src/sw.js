@@ -33,7 +33,7 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
-// The page that installed this worker had loaded some files before it, and names them here.
+// The page that installed this worker had asked for some files before it, and names each one here once it has arrived.
 self.addEventListener("message", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
