@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { SITE } from "../lib/page-titles.js";
 
 /** The mark's drawing: a chip on green solder mask, with gold traces running from its legs. Also in public/favicon.svg. */
 export function EmbeddedMark({ gradient }: { gradient: string }) {
@@ -32,7 +33,7 @@ export function BrandWordmark() {
   return (
     <>
       <BrandMark />
-      <span className="brand-name">Embedded Arena</span>
+      <span className="brand-name">{SITE}</span>
     </>
   );
 }

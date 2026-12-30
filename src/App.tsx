@@ -1,10 +1,12 @@
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Route, Routes, useLocation } from "react-router-dom";
 import { Menu, Moon, Sun, X } from "lucide-react";
+import { AgreementDialog } from "./components/AgreementDialog";
 import { ArenaFamily, ArenaMenuLinks, ArenaSwitcher } from "./components/Arenas";
 import { BrandWordmark } from "./components/Brand";
 import { useAppearance, useResolvedTheme } from "./lib/appearance";
 import { lazyPage } from "./lib/lazyPage";
+import { CONTACT_EMAIL, REPO_URL, SITE } from "./lib/page-titles.js";
 import { Link, NavLink } from "./lib/router";
 import { patchSettings } from "./state/store";
 
@@ -21,6 +23,7 @@ const routes = [
   { path: "/office/:task", page: lazyPage(() => import("./pages/OfficeTask")) },
   { path: "/career", page: lazyPage(() => import("./pages/Career")) },
   { path: "/profile", page: lazyPage(() => import("./pages/Profile")) },
+  { path: "/terms", page: lazyPage(() => import("./pages/Terms")) },
   { path: "/bench", page: lazyPage(() => import("./pages/Bench")) },
   { path: "*", page: lazyPage(() => import("./pages/NotFound")) },
 ];
@@ -72,7 +75,7 @@ function Header() {
   }, [open]);
   return (
     <header className="topbar">
-      <Link to="/" className="brand" aria-label="Embedded Arena home">
+      <Link to="/" className="brand" aria-label={`${SITE} home`}>
         <BrandWordmark />
       </Link>
       <nav id="main-nav" className={open ? "nav nav-open" : "nav"} aria-label="Main">
@@ -115,16 +118,42 @@ function Shell() {
           </Routes>
         </Suspense>
       </main>
-      <footer className="footer">
-        <div className="footer-inner">
-          <ArenaFamily />
-          <div className="footer-bottom">
-            <p>Your progress stays in your browser.</p>
-            <p>Raspberry Pi is a trademark of Raspberry Pi Ltd. Excel, PowerPoint and Word are trademarks of Microsoft. Embedded Arena is not affiliated with either.</p>
+      <Footer />
+      <AgreementDialog />
+    </>
+  );
+}
+
+const OutsideLink = ({ to, note, children }: { to: string; note: string; children: ReactNode }) => (
+  <a href={to} target="_blank" rel="noopener noreferrer">{children}<span className="visually-hidden"> ({note})</span></a>
+);
+
+function Footer() {
+  return (
+    <footer className="footer">
+      <div className="footer-inner">
+        <div className="footer-about">
+          <div className="footer-brand">
+            <Link to="/" className="brand" aria-label={`${SITE} home`}><BrandWordmark /></Link>
+            <p>Learn embedded C and C++ on a simulated electronics bench, in your browser.</p>
+          </div>
+          <div className="footer-col">
+            <h2>Project</h2>
+            <ul>
+              <li><OutsideLink to={REPO_URL} note="opens in a new tab">Source on GitHub</OutsideLink></li>
+              <li><OutsideLink to={`${REPO_URL}/issues/new`} note="opens GitHub in a new tab">Report a problem</OutsideLink></li>
+              <li><a href={`mailto:${CONTACT_EMAIL}`}>Contact</a></li>
+              <li><Link to="/terms">Terms and privacy</Link></li>
+            </ul>
           </div>
         </div>
-      </footer>
-    </>
+        <ArenaFamily />
+        <div className="footer-bottom">
+          <p>Your progress stays in your browser.</p>
+          <p>Raspberry Pi is a trademark of Raspberry Pi Ltd. Excel, PowerPoint and Word are trademarks of Microsoft. {SITE} is not affiliated with either.</p>
+        </div>
+      </div>
+    </footer>
   );
 }
 

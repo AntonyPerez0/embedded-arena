@@ -3,6 +3,7 @@
 # pico-sdk 2.2.0, the FreeRTOS kernel, newlib, libstdc++ and libgcc for Cortex-M0+, and Clang's own headers.
 # Needs: gcc-arm-none-eabi, libnewlib-arm-none-eabi, libstdc++-arm-none-eabi-newlib, cmake, ninja.
 #   PICO_SDK_PATH=... FREERTOS_KERNEL_PATH=... CLANG_HEADERS=<dir with stddef.h, stdint.h, ...> toolchain/build-sdk.sh
+# THIRD_PARTY_NOTICES.md says which versions are in git. After a rebuild, bring it and public/licenses/ up to date.
 set -euo pipefail
 : "${PICO_SDK_PATH:?}" "${FREERTOS_KERNEL_PATH:?}" "${CLANG_HEADERS:?}"
 here=$(cd "$(dirname "$0")" && pwd)

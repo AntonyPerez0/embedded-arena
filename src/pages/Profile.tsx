@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, FileUp } from "lucide-react";
 import { Select } from "../components/fields";
+import { PrivacyLink } from "../components/PrivacyLink";
 import { SPRINTS } from "../content/sprint.ts";
 import { Link } from "../lib/router";
 import { save } from "../lib/save.ts";
@@ -113,13 +114,14 @@ function Backup() {
   return (
     <section aria-labelledby="backup">
       <h2 id="backup">Your progress as a file</h2>
-      <p>Save a file to keep your progress safe, or to go on in another browser. If you clear this browser's data, the file is the only copy. It holds your programs, circuits, answers and settings.</p>
+      <p>Save a file to keep your progress safe, or to go on in another browser. If you clear this browser's data, the file is the only copy. It holds your programs, circuits, answers and settings, and the job ad that you pasted, so be careful whom you give it to.</p>
       <div className="actions">
         <button className="btn" onClick={exportFile}><Download className="icon" aria-hidden="true" /> Export progress</button>
         <label className="btn profile-import"><FileUp className="icon" aria-hidden="true" /> Import a file
           <input ref={input} type="file" accept=".json,application/json" className="visually-hidden" onChange={(e) => void choose(e.target.files![0])} />
         </label>
       </div>
+      <PrivacyLink />
       <p role="status">{message}</p>
       {problem && <p role="alert" className="bench-problem">{problem}</p>}
       {offered && <Offer {...offered} onDone={done} />}

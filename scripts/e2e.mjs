@@ -6,6 +6,8 @@ import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { parse } from "yaml";
+import { CONTACT_EMAIL, REPO_URL } from "../src/lib/page-titles.js";
+import { AGREEMENT_KEY, TERMS_VERSION } from "../src/state/agreement.ts";
 import { serve, withSite } from "./serve.mjs";
 
 const AxeBuilder = createRequire(import.meta.url)("@axe-core/playwright").default;
@@ -127,6 +129,29 @@ async function check(page, pattern) {
   await page.getByRole("status", { name: "Result of the check" }).getByText(pattern).waitFor({ timeout: 90_000 });
 }
 
+/** The journeys start with the terms accepted, but for those that are named "agreement". */
+const ACCEPTED = { version: TERMS_VERSION, date: "2026-12-30T01:02:03.456Z" };
+
+/** A learner who was not asked yet. `started` lists what the page gave its worker to compile, run or judge since it was opened. */
+async function newVisitor(page) {
+  await page.addInitScript(() => {
+    const { postMessage } = Worker.prototype;
+    window.started = [];
+    Worker.prototype.postMessage = function (request, ...rest) {
+      if (["run", "check", "export"].includes(request.type)) window.started.push(request.type);
+      return postMessage.call(this, request, ...rest);
+    };
+  });
+  const dialog = page.getByRole("dialog", { name: "Before you run code" });
+  return { dialog, started: () => page.evaluate(() => window.started), agree: dialog.getByRole("button", { name: "I agree" }), notNow: dialog.getByRole("button", { name: "Not now" }) };
+}
+
+/** Waits until the heading of the terms on privacy stands just below the sticky header. */
+const atPrivacy = (page) => page.waitForFunction(() => {
+  const top = document.getElementById("privacy")?.getBoundingClientRect().top;
+  return top >= document.querySelector(".topbar").getBoundingClientRect().bottom && top < 200;
+});
+
 const journeys = {
   async "the home page opens, and the theme choice survives a reload"(page, url) {
     await page.goto(`${url}/`);
@@ -161,7 +186,7 @@ const journeys = {
     await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = ((get) => function (kind, ...rest) {
       return /webgl/.test(kind) ? null : get.call(this, kind, ...rest);
     })(HTMLCanvasElement.prototype.getContext)));
-    for (const path of ["", "learn/", "learn/closed-loop/", "learn/priority-inversion/", "learn/spi-modes/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/sheet-lookup/", "office/excel-pivot/", "career/", "profile/", "bench/", "nowhere/"]) {
+    for (const path of ["", "learn/", "learn/closed-loop/", "learn/priority-inversion/", "learn/spi-modes/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/sheet-lookup/", "office/excel-pivot/", "career/", "profile/", "bench/", "terms/", "nowhere/"]) {
       await page.goto(`${url}/${path}`);
       await page.getByRole("heading", { level: 1 }).waitFor();
       await isNarrow(page, `/${path}`);
@@ -274,7 +299,10 @@ const journeys = {
     }
     await assert.rejects(fetch(site.url));
     await openBench(page, site.url);
+    // The question before the first run works offline too.
+    await page.evaluate((key) => localStorage.removeItem(key), AGREEMENT_KEY);
     await page.getByRole("button", { name: "Run", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "I agree" }).click();
     await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
 
     // Pages that were never opened, by their links and by their addresses.
@@ -282,6 +310,8 @@ const journeys = {
       await goTo(page, name);
       await page.getByRole("heading", { level: 1, name }).waitFor();
     }
+    await page.goto(`${site.url}/terms/#privacy`);
+    await atPrivacy(page);
     await page.goto(`${site.url}/office/excel-lookups/`);
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download test-log.xlsx" }).click()]);
     assert.ok(readFileSync(await download.path()).equals(readFileSync(new URL("../public/office/test-log.xlsx", import.meta.url))));
@@ -811,7 +841,7 @@ int main(void) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`${url}/`);
     await page.getByRole("button", { name: "Open menu" }).click();
-    await page.getByRole("link", { name: "Deathmatch" }).click();
+    await goTo(page, "Deathmatch");
     await page.getByRole("heading", { level: 1, name: "Deathmatch" }).waitFor();
     await accessible(page, "deathmatch, dark");
     await fits("the start");
@@ -1142,6 +1172,254 @@ int main(void) {
     await page.getByRole("status").getByText(/Motor motor1: Turns/).waitFor({ state: "attached" });
     await accessible(page, "bench with many parts");
   },
+  async "terms: every page leads there, a link to a section opens at it, and every license text is there"(page, url) {
+    const link = (name) => page.getByRole("contentinfo").getByRole("link", { name });
+    for (const path of ["", "learn/", "learn/closed-loop/", "projects/", "projects/hub-watchdog/", "deathmatch/", "sprint/", "office/", "office/excel-pivot/", "career/", "profile/", "bench/", "terms/", "nowhere/"]) {
+      await page.goto(`${url}/${path}`);
+      const to = Object.fromEntries(await Promise.all([["Source on GitHub"], ["Report a problem"], ["Contact"], ["Terms and privacy"]].map(async ([name]) => [name, await link(name).getAttribute("href")])));
+      assert.deepEqual(to, { "Source on GitHub": REPO_URL, "Report a problem": `${REPO_URL}/issues/new`, Contact: `mailto:${CONTACT_EMAIL}`, "Terms and privacy": "/terms/" }, `/${path}`);
+    }
+    await page.goto(`${url}/profile/`);
+    await link("Terms and privacy").click();
+    await page.getByRole("heading", { level: 1, name: "Terms and privacy" }).waitFor();
+    await page.getByText("Last updated: 30 December 2026.").waitFor();
+    const text = page.locator("main .md");
+    assert.deepEqual(await text.getByRole("heading").evaluateAll((all) => all.map(({ id }) => id)), ["rules", "your-code", "hardware", "warranty", "liability", "misuse", "licenses", "privacy", "changes"]);
+    assert.doesNotMatch(await text.innerText(), /[{}]/, "a name was not filled in");
+
+    // Every published text is linked, and opens as itself. An address that does not exist would give the site's page.
+    const folder = new URL("../dist/licenses/", import.meta.url);
+    const linked = await text.locator('a[href*="/licenses/"]').evaluateAll((all) => all.map(({ href }) => href));
+    assert.deepEqual(linked.map((href) => href.replace(`${url}/licenses/`, "")).sort(), readdirSync(folder).sort());
+    for (const href of linked) {
+      const response = await page.request.get(href);
+      const body = await response.body();
+      assert.ok(response.ok() && body.length > 500 && body.equals(readFileSync(new URL(href.split("/").pop(), folder))), href);
+    }
+    const packages = readFileSync(new URL("npm-packages.txt", folder), "utf8");
+    for (const name of ["react", "three", "marked", "rp2040js", "@codemirror/view", "@bjorn3/browser_wasi_shim", "@fontsource-variable/inter", "@fontsource-variable/jetbrains-mono"]) assert.match(packages, new RegExp(`^${name} \\d`, "m"));
+    // They are not part of what the first visit downloads.
+    const [, first, later] = /^const FIRST = (.*);\nconst LATER = (.*);\n/.exec(readFileSync(new URL("../sw.js", folder), "utf8"));
+    assert.doesNotMatch(first, /licenses\//);
+    assert.match(later, /licenses\/GPL-3\.0\.txt/);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [width, colorScheme] of [[1440, "dark"], [360, "light"]]) {
+      await page.setViewportSize({ width, height: 740 });
+      await page.emulateMedia({ colorScheme });
+      await page.goto(`${url}/`);
+      await page.goto(`${url}/terms/#privacy`);
+      await atPrivacy(page);
+      await accessible(page, `terms, ${colorScheme}`);
+      if (width === 360) await isNarrow(page, "/terms/");
+      await link("Terms and privacy").click();
+      await page.waitForFunction(() => window.scrollY === 0);
+    }
+    // The short links where a learner hands something over.
+    for (const path of ["career/", "office/excel-pivot/", "profile/"]) {
+      await page.goto(`${url}/${path}`);
+      await page.locator("main").getByRole("link", { name: "What happens to your data" }).click();
+      await atPrivacy(page);
+    }
+  },
+  // The page says that there are no analytics, no cookies and no uploads, and what the browser keeps (src/pages/terms.md). Whoever adds
+  // analytics, a new kind of storage or another host has to change that text first, and then this journey.
+  async "privacy: a program, a file, a job ad and an answer stay in the browser, and nothing else is stored"(page, url) {
+    const context = page.context();
+    const outside = [];
+    const sent = [];
+    context.on("request", (request) => {
+      if (request.url().startsWith("data:")) return;
+      if (new URL(request.url()).origin !== url) outside.push(request.url());
+      if (request.method() !== "GET" || request.postData()) sent.push(request.url());
+    });
+    page.on("websocket", (socket) => outside.push(socket.url()));
+
+    await openFlat(page, url);
+    await page.getByRole("button", { name: /and run$/ }).click();
+    await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+    await page.goto(`${url}/office/excel-chart/`);
+    await page.getByLabel("Your Excel file").setInputFiles({ name: "my-secret-file.xlsx", mimeType: "", buffer: readFileSync(new URL("../test/office/good-test-log.xlsx", import.meta.url)) });
+    await page.getByRole("status", { name: "Result of the check" }).getByText("This task is done.").waitFor();
+    await page.goto(`${url}/career/`);
+    await page.getByLabel(/^Paste the text of an ad/).fill("You write firmware in C for the company Tillerman.");
+    await page.getByText(/requirements? recognized/).waitFor();
+    await page.getByLabel(/^Your answer/).fill("An answer that is mine alone.");
+    await page.getByRole("button", { name: "Show what a good answer has in it" }).click();
+    await page.goto(`${url}/deathmatch/`);
+    await page.goto(`${url}/profile/`);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export progress" }).click()]);
+    const file = readFileSync(await download.path(), "utf8");
+    assert.match(file, /Tillerman/);
+    assert.doesNotMatch(file, /agree|terms/i);
+    assert.ok(!file.includes(ACCEPTED.date), "the file holds the answer to the terms");
+    await page.waitForLoadState("networkidle");
+
+    const kept = await page.evaluate(async () => ({
+      local: Object.keys(localStorage).sort(),
+      session: Object.keys(sessionStorage),
+      databases: (await indexedDB.databases()).length,
+      caches: (await caches.keys()).sort(),
+      cookie: document.cookie,
+      text: JSON.stringify({ ...localStorage }),
+    }));
+    assert.doesNotMatch(kept.text, /my-secret-file|mine alone/);
+    delete kept.text;
+    assert.deepEqual(kept, { local: [AGREEMENT_KEY, "embedded-arena-v1"], session: [], databases: 0, caches: ["embedded-arena-compiler", "embedded-arena-site"], cookie: "" });
+    assert.deepEqual(await context.cookies(), []);
+    assert.deepEqual(outside, [], "something went to another origin");
+    assert.deepEqual(sent, [], "something was sent");
+  },
+  async "agreement: Run, Debug, Check and the UF2 file ask first, and a no leaves everything as it was"(page, url) {
+    const { dialog, started, agree, notNow } = await newVisitor(page);
+    await openFlat(page, url);
+    const state = async () => JSON.stringify([await started(), await page.evaluate(() => ({ ...localStorage })), await page.locator(".bench-right").innerText()]);
+    const refuse = async (name) => {
+      // The compiler's size arrives after the page.
+      await page.getByRole("button", { name: /^(Download the compiler|Run|Check)/ }).first().waitFor();
+      const before = await state();
+      for (const no of [() => notNow.click(), () => page.keyboard.press("Escape")]) {
+        await page.getByRole("button", { name }).click();
+        await dialog.waitFor();
+        await no();
+        await dialog.waitFor({ state: "hidden" });
+        await page.waitForTimeout(200);
+        assert.equal(await state(), before, `after a no to ${name}`);
+        assert.equal(await page.getByRole("alert").count(), 0);
+      }
+    };
+    await page.getByRole("button", { name: /and run$/ }).waitFor();
+    for (const name of [/run$/i, "Debug", "Download UF2"]) await refuse(name);
+    for (const path of ["learn/first-program/", "projects/hub-watchdog/"]) {
+      await page.goto(`${url}/${path}`);
+      await page.getByRole("button", { name: /and check$/ }).waitFor();
+      for (const name of [/check$/i, "Run", "Debug", "Download UF2"]) await refuse(name);
+    }
+    // A yes runs what was asked for, without a second click, and is saved on its own.
+    await page.goto(`${url}/bench/`);
+    await page.getByRole("button", { name: /and run$/ }).click();
+    await agree.click();
+    await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+    assert.deepEqual(await started(), ["run"]);
+    const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), AGREEMENT_KEY);
+    assert.deepEqual(Object.keys(saved), ["version", "date"]);
+    assert.ok(saved.version === TERMS_VERSION && Math.abs(Date.now() - Date.parse(saved.date)) < 120_000, JSON.stringify(saved));
+    await page.reload();
+    await page.getByRole("button", { name: "Debug" }).click();
+    await page.getByRole("region", { name: /debugger/i }).or(page.getByRole("button", { name: "Pause" })).first().waitFor({ timeout: 90_000 });
+    assert.equal(await dialog.count(), 0);
+  },
+  async "agreement: wiring, measuring, reading, drills and Office tasks never ask"(page, url) {
+    const { dialog, started } = await newVisitor(page);
+    await openFlat(page, url);
+    await connect(page, "Resistor", "330 Ω", "b42", "b46");
+    await tool(page, "Multimeter");
+    await touch(page, "Red probe", "3V3");
+    await page.goto(`${url}/learn/closed-loop/`);
+    await check(page, "Nothing else is connected to the short leg of the red LED, in hole d30.");
+    assert.deepEqual(await started(), ["check"]);
+    await page.goto(`${url}/deathmatch/`);
+    await page.getByRole("button", { name: /^Start/ }).first().click();
+    await page.locator(".rep-prompt").waitFor();
+    await page.goto(`${url}/office/sheet-if/`);
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await page.getByRole("status", { name: "Result of the check" }).getByText(/right\./).waitFor();
+    for (const path of ["", "learn/first-program/", "sprint/", "career/", "profile/", "terms/"]) {
+      await page.goto(`${url}/${path}`);
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      assert.equal(await dialog.count(), 0, `/${path}`);
+    }
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), AGREEMENT_KEY), null);
+  },
+  async "agreement: the keyboard alone, held keys, a double click, the Back button and another tab"(page, url) {
+    const { dialog, started, agree, notNow } = await newVisitor(page);
+    const focused = () => page.evaluate(() => document.activeElement.textContent);
+    await page.addInitScript(() => (HTMLCanvasElement.prototype.getContext = ((get) => function (kind, ...rest) {
+      return /webgl/.test(kind) ? null : get.call(this, kind, ...rest);
+    })(HTMLCanvasElement.prototype.getContext)));
+    await page.goto(`${url}/`);
+    await goTo(page, "Bench");
+    const run = page.getByRole("button", { name: /run$/i });
+    await page.getByRole("button", { name: /and run$/ }).focus();
+    // Enter held down repeats.
+    for (let n = 0; n < 5; n++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.waitForTimeout(200);
+    assert.equal(await page.getByRole("dialog").count(), 1);
+    assert.equal(await focused(), "Before you run code");
+    const stops = [];
+    for (let n = 0; n < 3; n++) {
+      await page.keyboard.press("Tab");
+      stops.push(await focused());
+    }
+    assert.deepEqual(stops, ["Terms (opens in a new tab)", "I agree", "Not now"]);
+    await page.keyboard.press("Tab");
+    assert.ok(await page.evaluate(() => !document.activeElement.closest("header, main, footer")), "Tab reaches the page behind the question");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.match(await focused(), /and run$/);
+
+    // The second click of a double click may land on an answer.
+    await run.click();
+    const box = await agree.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(200);
+    assert.ok(await dialog.isVisible(), "a double click answered");
+    assert.deepEqual(await started(), []);
+
+    // The terms open beside the question, which goes with the page that asked it.
+    const [terms] = await Promise.all([page.waitForEvent("popup"), dialog.getByRole("link", { name: /^Terms/ }).click()]);
+    await terms.getByRole("heading", { level: 1, name: "Terms and privacy" }).waitFor();
+    assert.ok(await dialog.isVisible());
+    await page.goBack();
+    await page.waitForURL(`${url}/`);
+    await dialog.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+    assert.deepEqual(await started(), []);
+
+    // A yes in another tab counts here.
+    await goTo(page, "Bench");
+    await run.click();
+    await terms.goto(`${url}/bench/`);
+    await terms.getByRole("button", { name: /run$/i }).click();
+    await terms.getByRole("dialog").getByRole("button", { name: "I agree" }).click();
+    await terms.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+    await terms.close();
+    await notNow.click();
+    await run.click();
+    await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual(await started(), ["run"]);
+  },
+  async "agreement: the question passes axe on a phone and a desk, and a yes counts with storage blocked"(page, url) {
+    const { dialog, agree } = await newVisitor(page);
+    await page.addInitScript(() => Object.defineProperty(window, "localStorage", { get: () => { throw new DOMException("blocked", "SecurityError"); } }));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [width, colorScheme] of [[1440, "dark"], [360, "light"]]) {
+      await page.setViewportSize({ width, height: 640 });
+      await page.emulateMedia({ colorScheme });
+      await openFlat(page, url);
+      await page.getByRole("button", { name: /run$/i }).click();
+      await dialog.waitFor();
+      await accessible(page, `the question, ${colorScheme}`);
+      const { x, y, width: wide, height } = await dialog.boundingBox();
+      assert.ok(x >= 0 && y >= 0 && x + wide <= width && y + height <= 640, `the question does not fit ${width} pixels`);
+    }
+    await agree.click();
+    await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+    // Another page of the site without a reload.
+    await page.getByRole("contentinfo").getByRole("link", { name: "Embedded Arena home" }).click();
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await goTo(page, "Bench");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await page.getByLabel("Serial output").getByText("off").first().waitFor({ timeout: 90_000 });
+    assert.equal(await dialog.count(), 0);
+    await page.reload();
+    await page.getByRole("button", { name: /run$/i }).click();
+    await dialog.waitFor();
+  },
 };
 
 const only = process.argv[2];
@@ -1155,6 +1433,7 @@ await withSite(async (url, browser) => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const [name, journey] = next;
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
+      if (!name.startsWith("agreement")) await context.addInitScript(([key, answer]) => localStorage.setItem(key, answer), [AGREEMENT_KEY, JSON.stringify(ACCEPTED)]);
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
       const problems = [];

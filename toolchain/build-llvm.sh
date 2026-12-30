@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds vendor/toolchain/llvm.wasm.gz: Clang, LLD and the LLVM binary tools 22 with the ARM backend, as one WASI program.
 # It takes one to three hours on 4 cores and about 15 GB of disk. The result is in git, so this is only for updating it.
+# After a rebuild, bring THIRD_PARTY_NOTICES.md and public/licenses/ up to date.
 # This script was put together from the commands that made the file in git. It has not been run from start to end.
 # Needs: clang-20, lld-20, llvm-20, cmake, ninja, binaryen, node, and `npm pack @yowasp/clang@22.0.0-git20695-13` for its WASI sysroot.
 #   toolchain/build-llvm.sh <empty work folder>

@@ -16,7 +16,8 @@ import type { Readings } from "../emulator/simulation.ts";
 import type { LogicFrame } from "../instruments/logic.ts";
 import type { ScopeFrame } from "../instruments/scope.ts";
 import type { Diagnostic } from "../toolchain/messages.ts";
-import type { Event, Language, Phase, Request } from "../worker/protocol.ts";
+import { openWorker, type BenchWorker, type Start } from "../worker/client.ts";
+import type { Language, Phase } from "../worker/protocol.ts";
 import type { Check as TaskCheck } from "../content/schema.ts";
 import type { Result } from "../grader/grade.ts";
 
@@ -74,7 +75,7 @@ type Props = {
 
 /** A bench with its parts, its instruments, an editor and a console, and the thread that runs them. */
 export function Workbench({ id: benchId, board, code, language, onBoard, onCode, header, actions, lesson, close, task }: Props) {
-  const worker = useRef<Worker>(null);
+  const worker = useRef<BenchWorker>(null);
   const scene = useRef<BenchScene>(null);
   const [phase, setPhase] = useState<Phase>("stopped");
   const [compiler, setCompiler] = useState<{ bytes: number; cached: boolean } | null>(null);
@@ -110,7 +111,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
   const latest = useRef({ benchId, board, code, onBoard, task });
   latest.current = { benchId, board, code, onBoard, task };
 
-  const send = useCallback((request: Request) => worker.current?.postMessage(request), []);
+  const send = useCallback<BenchWorker["send"]>((request) => worker.current?.send(request), []);
   const change = useCallback((next: Board) => {
     setProblem("");
     setResult(null);
@@ -129,9 +130,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
   }, [send]);
 
   useEffect(() => {
-    const made = new Worker(new URL("../worker/bench.worker.ts", import.meta.url), { type: "module" });
-    worker.current = made;
-    made.onmessage = ({ data }: MessageEvent<Event>) => {
+    const made = openWorker((data) => {
       switch (data.type) {
         case "compiler": return setCompiler(data);
         case "progress": return setProgress(data);
@@ -172,8 +171,9 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
           return change({ ...now, parts: now.parts.map((part) => (part.id === id ? hurt(part) : part)) });
         }
       }
-    };
-    return () => made.terminate();
+    });
+    worker.current = made;
+    return () => made.close();
   }, []);
 
   const benchShown = useRef("");
@@ -223,20 +223,18 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
   };
   useEffect(() => scene.current?.select(selected), [selected]);
 
-  const clear = () => {
+  const start = (request: Start) => worker.current!.start(request, () => {
     setSerial("");
     setSaved("");
     setFailure("");
     setDiagnostics([]);
     setResult(null);
-  };
-  const run = (debug: boolean) => {
-    clear();
-    built.current = code!;
-    setDebugged(debug ? code! : null);
+    if (request.type !== "run") return;
+    built.current = request.code;
+    setDebugged(request.debug ? request.code : null);
     setWatch(null);
-    send({ type: "run", code: code!, language, debug, breakpoints });
-  };
+  });
+  const run = (debug: boolean) => void start({ type: "run", code: code!, language, debug, breakpoints });
   const isOld = debugged !== null && debugged !== code;
   const breakAt = (lines: number[]) => {
     setBreakpoints(lines);
@@ -248,10 +246,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
     send({ type: "view", view: next });
   };
   const standsAt = !stopped || isOld ? null : stopped.halt.frames[stopped.halt.frame].line;
-  const check = () => {
-    clear();
-    send({ type: "check", id: benchId, board, code, language, checks: task!.checks });
-  };
+  const check = () => void start({ type: "check", id: benchId, board, code, language, checks: task!.checks });
   const busy = phase === "downloading" || phase === "compiling" || phase === "checking";
   const download = compiler && !compiler.cached && phase === "stopped" ? `Download the compiler (${megabytes(compiler.bytes)} MB) and ` : "";
   const errors = diagnostics.filter((d) => d.severity === "error").length;
@@ -303,7 +298,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
               <button className="btn btn-sm" onClick={() => run(true)} disabled={busy} title="Builds the program without optimization, and stops at breakpoints"><Bug className="icon" aria-hidden="true" />Debug</button>
               <button className="btn btn-sm" onClick={() => send({ type: "stop" })} disabled={phase === "stopped"}><Square className="icon" aria-hidden="true" />Stop</button>
               <button className="btn btn-sm" onClick={() => { setSerial(""); send({ type: "reset" }); }} disabled={phase !== "running" && phase !== "halted"}><RotateCcw className="icon" aria-hidden="true" />Reset</button>
-              <button className="btn btn-sm" onClick={() => { clear(); send({ type: "export", code, language }); }} disabled={busy} title="A file for a real Raspberry Pi Pico"><Download className="icon" aria-hidden="true" />Download UF2</button>
+              <button className="btn btn-sm" onClick={() => void start({ type: "export", code, language })} disabled={busy} title="A file for a real Raspberry Pi Pico"><Download className="icon" aria-hidden="true" />Download UF2</button>
             </>
           )}
           {actions}

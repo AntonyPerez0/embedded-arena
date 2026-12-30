@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { Line, Question, Ref } from "../content/career.ts";
+import { PrivacyLink } from "../components/PrivacyLink";
 import { Link } from "../lib/router";
 import { useTitle } from "../lib/title";
 import { evidence, readAd, type Asked, type Item } from "../state/career.ts";
@@ -79,6 +80,7 @@ function Ad({ items }: { items: Items }) {
     <section aria-labelledby="your-ad">
       <h2 id="your-ad">Check a job ad</h2>
       <label htmlFor="ad">Paste the text of an ad. It stays in this browser.</label>
+      <PrivacyLink />
       <textarea id="ad" className="stdin career-ad" rows={8} value={ad} spellCheck={false} onChange={(e) => update((s) => ({ ...s, ad: e.target.value }))} />
       <p role="status">
         {text.trim() !== "" && (taught.length + missing.length === 0

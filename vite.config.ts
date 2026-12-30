@@ -5,11 +5,21 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 import { parse } from "yaml";
 import type { Plugin } from "vite";
+import { licenseFiles } from "./scripts/licenses.mjs";
 
 /** The course files in content/ become modules that hold their data. */
 const yaml: Plugin = {
   name: "yaml",
   transform: (text, id) => (id.endsWith(".yaml") ? { code: `export default ${JSON.stringify(parse(text))}`, map: null, moduleType: "js" } : null),
+};
+
+/** Publishes the licenses that are not in public/licenses/. */
+const licenses: Plugin = {
+  name: "licenses",
+  apply: "build",
+  generateBundle() {
+    for (const [fileName, source] of Object.entries(licenseFiles())) this.emitFile({ type: "asset", fileName, source });
+  },
 };
 
 /** Writes the service worker (src/sw.js) with the files of this build, each with the hash of what is in it. */
@@ -22,8 +32,8 @@ const offline: Plugin = {
       const file = join(entry.parentPath, entry.name);
       const path = relative(dir!, file).split(sep).join("/");
       if (!entry.isFile() || path.startsWith("toolchain/") || path === "sw.js") continue;
-      const isLarge = path.startsWith("bench/") || /^assets\/scene-[^/]+\.js$/.test(path);
-      lists[isLarge ? "LATER" : "FIRST"][path] = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 12);
+      const isLater = path.startsWith("bench/") || path.startsWith("licenses/") || /^assets\/scene-[^/]+\.js$/.test(path);
+      lists[isLater ? "LATER" : "FIRST"][path] = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 12);
     }
     writeFileSync(join(dir!, "sw.js"), `const FIRST = ${JSON.stringify(lists.FIRST)};\nconst LATER = ${JSON.stringify(lists.LATER)};\n${readFileSync("src/sw.js", "utf8")}`);
   },
@@ -31,7 +41,7 @@ const offline: Plugin = {
 
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/",
-  plugins: [react(), yaml, offline],
+  plugins: [react(), yaml, licenses, offline],
   worker: { format: "es" },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
   test: {

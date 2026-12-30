@@ -27,11 +27,15 @@ Vite, React 19 and TypeScript in strict mode. three.js for the Bench, used direc
 | `src/grader/` | Judges a challenge on a fresh `Simulation` by what the hardware does: LED currents over time, the console, the meter, the pulses and bytes on a wire, voltages, and what motors, servos and buzzers do, and which FreeRTOS task had the core when. It never sees the program's text. |
 | `src/physics/wire.ts` | A jumper wire as a flexible rod that collides with boxes, capsules and other wires, and comes to rest. The leads of motors, servos and instruments are the same rods, with other tips. |
 | `src/bench/` | The 3D scene: `scene.ts` places the layout, draws only when something changed, and turns the pointer into changes of the layout. `parts.ts` and `parts/` draw the parts, `instruments.ts` the instruments, `studio.ts` the mat, the table and the light. `light.ts` adds soft occlusion and the glow of LEDs to three.js materials: pass each new material through `onBench`. |
-| `src/worker/` | The worker that compiles and runs, its messages (`protocol.ts`), and the compiler's download and cache. |
+| `src/worker/` | The worker that compiles and runs, its messages (`protocol.ts`), and the compiler's download and cache. `client.ts` is the page's side, and the only file that opens a worker: every compile and run goes through its `start`, which waits until the terms are accepted. |
+| `src/state/agreement.ts`, `src/components/AgreementDialog.tsx` | The question before the first run of a program. The answer is saved on its own, never in the progress. |
+| `src/pages/terms.md` | The terms and the privacy text, at `/terms/`. Whoever adds analytics, a cookie, a new kind of storage or another host changes it first. |
+| `public/licenses/`, `THIRD_PARTY_NOTICES.md` | The license text of each part that the site hands out, from its own source, and which version of it that is. `scripts/licenses.mjs` adds those of the npm packages at each build. The first visit does not download them. |
 | `src/components/Workbench.tsx`, `Connections.tsx`, `Instruments.tsx`, `DebugPanel.tsx` | The bench as the Bench page and each step of the course (`src/pages/Step.tsx`) show it, the connections panel that does everything without the 3D view, the front panels of the instruments, and the debugger's window. |
 | `public/toolchain/` | Not in git. `scripts/copy-toolchain.mjs` fills it for the site at install. |
 | `public/bench/` | The studio light (HDR) and wood textures, CC0 from Poly Haven. |
 | `public/home/` | The home page's picture, taken of the Bench with `npm run shot`. Take it again when the Bench looks different. |
+| `src/lib/page-titles.js` | The site's name, the author's address and the repository, for all pages. |
 | `src/App.tsx` | The routes and the shell. `src/state/store.ts` is the saved progress, and `backup.ts` puts it into a file and back. |
 
 The simulated board runs at 24 MHz, not the Pico's usual 125, so that a browser can keep up with real time. `clock_get_hz(clk_sys)` tells the truth about it.
@@ -51,7 +55,7 @@ The simulated board runs at 24 MHz, not the Pico's usual 125, so that a browser 
 | Command | Use |
 |---|---|
 | `npm run typecheck`, `npm run test:unit`, `npm run test:firmware` | the fast checks; `test:unit` must stay under 20 seconds |
-| `npm run build && npm run test:e2e` | drives the built site in Chromium and runs axe; add a journey for each thing a learner can do. An argument picks journeys by name. Journeys that only use the panels open the Bench without WebGL, which is quicker and proves that the panels are enough |
+| `npm run build && npm run test:e2e` | drives the built site in Chromium and runs axe; add a journey for each thing a learner can do. Journeys start with the terms accepted, but for those named "agreement". An argument picks journeys by name. Journeys that only use the panels open the Bench without WebGL, which is quicker and proves that the panels are enough |
 | `npm run shot -- /bench out.png` | a picture of a page. **Look at it.** For anything visual, take pictures from several angles, compare them with the real object, and improve until they hold up. `--eval` can move the camera or press things first. On the Bench, `window.bench` does that: `--eval "bench.board({...}).then(() => bench.settle()).then(() => bench.light({led1: 0.004})).then(() => bench.camera([20,45,85], [0,12,3], 24))"`. Its methods are described in `src/pages/Bench.tsx` |
 
 Playwright and Chromium are on the machine already. Never install them. WebGL there is drawn in software, so it is slow: judge how it looks, not its frame rate, and keep scene work in tests small.

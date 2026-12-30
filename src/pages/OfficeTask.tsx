@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Download, FileUp, RotateCcw, X } from "lucide-react";
 import { useParams } from "react-router-dom";
+import { PrivacyLink } from "../components/PrivacyLink";
 import { Spreadsheet } from "../components/Spreadsheet";
 import type { OfficeTask as Task, OfficeUnit } from "../content/office.ts";
 import { gradeFile, gradeSheet, type Judged } from "../grader/office.ts";
@@ -158,6 +159,7 @@ function FileWork({ task, file: { kind, starter }, onOutcome }: WorkProps & { fi
           event.target.value = "";
         }} />
       </label>
+      <PrivacyLink />
     </div>
   );
 }

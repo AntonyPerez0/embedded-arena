@@ -678,6 +678,16 @@ h2.h3 { font-size: 1.1rem; }
 .footer-bottom { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.85rem; }
 .footer-bottom p { margin: 0; }
 
+.footer-about { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2rem; margin-bottom: 2.5rem; }
+.footer-about .footer-col { min-width: 12rem; }
+
+/* The question before the first run (src/components/AgreementDialog.tsx). The backdrop has its own colour: it cannot see the theme's in every browser. */
+.agree { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; margin: auto; padding: 1.4rem 1.5rem; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+.agree::backdrop { background: rgb(0 0 0 / 0.6); }
+.agree ul { margin: 0; padding-left: 1.2rem; color: var(--text2); }
+.agree li + li { margin-top: 0.4rem; }
+.agree .actions { margin-bottom: 0; }
+
 /* The other Arena sites (src/components/Arenas.tsx): a button in the header, a group in the phone
    menu and a row in the footer. */
 .arena-switch { position: relative; }

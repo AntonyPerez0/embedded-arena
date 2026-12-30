@@ -63,6 +63,7 @@ Pico, 830-point breadboard, jumper wires in ten colours, resistors (E12 values),
 - **Office**: short lessons and graded tasks for Excel, Word and PowerPoint built around engineering work: analyse a test log (formulas, lookups, a pivot table, a chart with labelled axes), write a requirements or test document (styles, numbered headings, a table of contents, captions, tracked changes), make a design-review deck. The learner downloads a real starter file, works in their own Office (or the free web version), and drops the file on the page. The page opens it locally, checks what is in it, and says exactly what is missing. The file never leaves the browser. For quick practice there is also a small spreadsheet in the page with a working formula engine.
 - **Career**: the job-ad table above, with the learner's own evidence for each line: which modules, projects, sprints and files they finished. Paste a job ad and see which of its requirements the course covers, which are done, and which it does not teach. Sample resume lines are built only from what the learner has finished. Interview practice.
 - **Profile**: progress, settings, export and import of progress as a file.
+- **Terms and privacy** (`/terms/`): the rules, the licenses, and what the browser keeps. Every sentence is true of the site's code. A learner accepts the terms once, before the first run of a program. Wiring, measuring, reading, drills and Office tasks do not ask.
 
 ## Voice
 

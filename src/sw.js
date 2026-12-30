@@ -1,5 +1,5 @@
 // The service worker: it lets the site open without a connection. vite.config.ts puts the lists FIRST and LATER before this file at each build:
-// what every page needs, fetched at the first visit, and the large files of the 3D view, kept once they were used. Both map a path to its version.
+// what every page needs, fetched at the first visit, and the license texts and the large files of the 3D view, kept once they were used. Both map a path to its version.
 // The compiler is not in them, because src/worker/compiler.ts keeps that itself.
 /* global FIRST, LATER */
 const CACHE = "embedded-arena-site";

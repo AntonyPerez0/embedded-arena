@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { ChevronDown } from "lucide-react";
+import { SITE } from "../lib/page-titles.js";
 import { EmbeddedMark } from "./Brand";
 
 /**
@@ -23,7 +24,7 @@ export const ARENAS: Arena[] = [
   { id: "java", name: "Java Arena", language: "Java", url: "https://javaarena.com/" },
   { id: "rust", name: "RustArena", language: "Rust", url: "https://rustarena.app/" },
   { id: "python", name: "Python Arena", language: "Python", url: "https://pythonarena.org/" },
-  { id: "embedded", name: "Embedded Arena", language: "embedded systems", url: null },
+  { id: "embedded", name: SITE, language: "embedded systems", url: null },
 ];
 
 type Live = Arena & { url: string };
