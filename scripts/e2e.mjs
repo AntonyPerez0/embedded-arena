@@ -750,6 +750,31 @@ const journeys = {
       assert.ok(colors[name].every((v, i) => Math.abs(v - wanted[i]) <= 25), `${name} is rgb(${colors[name]}), not about rgb(${wanted})`);
     }
   },
+  async "bench 3D: the bench comes back by itself, in the same light, after the browser took the graphics card away"(page, url) {
+    const { settle } = await hand(page, url);
+    await connect(page, "LED", "Red", "g40", "g41");
+    await settle();
+    const box = await page.locator("canvas").first().boundingBox();
+    const spots = {};
+    for (let x = 10; x < box.width - 10; x += 20) for (let y = 10; y < box.height - 10; y += 20) spots[`${x}, ${y}`] = { x: box.x + x, y: box.y + y };
+    const before = await colorsAt(page, spots);
+    await page.evaluate(async () => {
+      const canvas = document.querySelector("canvas");
+      const card = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+      const lost = new Promise((done) => canvas.addEventListener("webglcontextlost", done, { once: true }));
+      card.loseContext();
+      await lost;
+      // The browser lets a page have the card back only after the event is over.
+      await new Promise((done) => setTimeout(done));
+      window.framesBefore = canvas.dataset.frames;
+      card.restoreContext();
+    });
+    // No input from here on: nothing else may be what draws the bench again.
+    await page.waitForFunction(() => document.querySelector("canvas").dataset.frames !== window.framesBefore);
+    const after = await colorsAt(page, spots);
+    const wrong = Object.keys(spots).filter((name) => before[name].some((v, i) => Math.abs(v - after[name][i]) > 4));
+    assert.deepEqual(wrong.map((name) => `${name}: rgb(${before[name]}) became rgb(${after[name]})`), []);
+  },
   async "bench 3D: touch a hole with a probe, and turn a knob to its stop"(page, url) {
     const { at, settle, drag } = await hand(page, url);
     await connect(page, "Potentiometer 10 kΩ", null, "e40");

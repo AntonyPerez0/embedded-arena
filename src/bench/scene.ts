@@ -185,7 +185,7 @@ export class BenchScene {
     this.tag.className = "bench-tag";
     this.tag.hidden = true;
 
-    lightStudio(this.renderer, this.scene, files.light, !this.lens);
+    lightStudio(this.scene, files.light, !this.lens);
     this.scene.add(buildTable(files), buildMat(), buildBreadboard(), buildCable(PICO_X - 1.3, SURFACE + 3.54 + 1.35));
     this.pico = buildPico();
     const pin1 = HOLES.get("c1")!;
@@ -232,6 +232,7 @@ export class BenchScene {
     this.canvas.addEventListener("pointermove", this.onMove);
     this.canvas.addEventListener("pointerup", this.onUp);
     this.canvas.addEventListener("pointercancel", this.onUp);
+    this.canvas.addEventListener("webglcontextrestored", this.onRestored);
     this.watcher = new ResizeObserver(() => this.resize());
     this.watcher.observe(container);
     this.resize();
@@ -239,6 +240,7 @@ export class BenchScene {
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
+    this.canvas.removeEventListener("webglcontextrestored", this.onRestored);
     this.watcher.disconnect();
     this.controls.dispose();
     this.lens?.dispose();
@@ -711,6 +713,12 @@ export class BenchScene {
   invalidate(): void {
     this.frame ||= requestAnimationFrame(this.draw);
   }
+
+  /** The browser took the graphics card away, as phones do when they sleep, and gave it back empty. three.js fills it again as it draws, but for the shadows and the heights. */
+  private readonly onRestored = (): void => {
+    this.moved = true;
+    this.invalidate();
+  };
 
   private readonly draw = (now: number): void => {
     this.frame = 0;

@@ -1,7 +1,7 @@
 // What the bench stands on and the light that falls on it.
 import {
-  Color, CylinderGeometry, DirectionalLight, EquirectangularReflectionMapping, Group, HemisphereLight, MeshStandardMaterial, PlaneGeometry, PMREMGenerator, RepeatWrapping, Shape, SpotLight, SRGBColorSpace,
-  type Mesh, type Scene, type Texture, type WebGLRenderer,
+  Color, CylinderGeometry, DirectionalLight, EquirectangularReflectionMapping, Group, HemisphereLight, MeshStandardMaterial, PlaneGeometry, RepeatWrapping, Shape, SpotLight, SRGBColorSpace,
+  type Mesh, type Scene, type Texture,
 } from "three";
 import { onGround } from "./lens.ts";
 import { onBench } from "./light.ts";
@@ -31,16 +31,14 @@ function windowLight(): Texture {
  * The studio's light all round, a window as the key light with soft shadows, and a weak fill.
  * The light all round needs pictures that hold more light than a screen shows. A `plain` machine cannot draw those, and gets an even light in its place.
  */
-export function lightStudio(renderer: WebGLRenderer, scene: Scene, light: Texture, plain: boolean): void {
+export function lightStudio(scene: Scene, light: Texture, plain: boolean): void {
   if (plain) {
     scene.background = new Color("#8f8c88");
     scene.add(new HemisphereLight("#eef1f5", "#8d8781", 1.5));
   } else {
     light.mapping = EquirectangularReflectionMapping;
-    const generator = new PMREMGenerator(renderer);
-    scene.environment = generator.fromEquirectangular(light).texture;
-    generator.dispose();
-    scene.background = light;
+    // three.js itself makes from this what the materials need, and makes it again when the browser took the graphics card away and gave it back.
+    scene.environment = scene.background = light;
     scene.backgroundBlurriness = 0.7;
     scene.backgroundIntensity = 0.5;
     scene.environmentIntensity = 0.62;
