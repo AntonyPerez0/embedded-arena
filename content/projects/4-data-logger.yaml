@@ -1,0 +1,506 @@
+id: data-logger
+title: Data logger with a command line
+summary: A logger that samples a voltage at a steady pace, keeps the last values in a ring buffer, and answers commands on the console.
+start:
+  bench: []
+  code: |
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include "pico/stdlib.h"
+
+    int main(void) {
+        stdio_init_all();
+        printf("logger ready\n");
+
+        while (true) {
+        }
+    }
+milestones:
+  - id: logger-commands
+    title: A command line
+    lesson: |
+      Many devices have a **command line** on their serial port. It is cheap, any computer can talk to it, and it helps in the workshop and in the field.
+
+      Take it apart into two jobs:
+
+      1. **Collect a line.** Characters arrive one by one. Put them into a buffer until Enter comes. Never write past its end. Never wait, because soon there will be other work to do.
+      2. **Run the command.** Compare the line with the words that you know. `strcmp(a, b) == 0` from `string.h` means that two texts are equal. `==` would only compare their addresses.
+
+      An unknown command gets an answer too. A device that stays silent leaves people guessing whether it is alive.
+    task: |
+      Print `logger ready` at the start. The command `help` prints `commands: help`. Anything else prints `unknown command: ` and the line. An empty line prints nothing.
+    solution:
+      bench: []
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include "pico/stdlib.h"
+
+        #define COMMANDS "help"
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static void run_command(const char *line) {
+            if (strcmp(line, "help") == 0) {
+                printf("commands: %s\n", COMMANDS);
+            } else {
+                printf("unknown command: %s\n", line);
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            printf("logger ready\n");
+            char line[32];
+
+            while (true) {
+                if (read_line(line, sizeof line)) {
+                    run_command(line);
+                }
+                sleep_ms(1);
+            }
+        }
+    hints:
+      - Look for a character with getchar_timeout_us(0). It returns PICO_ERROR_TIMEOUT when there is none.
+      - "At the end of the line, put a 0 behind the last character. Then the array is a text."
+      - "if (strcmp(line, \"help\") == 0)"
+    check:
+      - prints: logger ready
+      - send: "help\n"
+      - prints: "commands: help*"
+      - send: "hello\n"
+      - prints: "unknown command: hello"
+      - send: "\n"
+      - quiet: 50
+      - send: "this line is far longer than any command that there will ever be, and must not break it\n"
+      - prints: "unknown command: this line*"
+      - send: "help\n"
+      - prints: "commands: help*"
+  - id: logger-read
+    title: A value to log
+    lesson: |
+      The potentiometer stands for the sensor. It is a good one for tests, because you decide what it says. Later you can put any sensor in its place that gives a voltage.
+
+      The ADC gives 0 to 4095 for 0 to 3.3 V. Store and print **millivolts**. A number with a unit still means something to whoever reads the log next year.
+    task: |
+      Put the **potentiometer** in rows 40 to 42: left end to GND, wiper to GP26, right end to 3V3. The new command `read` prints the voltage as `1650 mV`. Add it to the list that `help` prints: `commands: help, read`.
+    solution:
+      bench:
+        - pot e40
+        - wire black GND a40
+        - wire green GP26 a41
+        - wire red 3V3 a42
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+
+        #define COMMANDS "help, read"
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static int read_mv(void) {
+            return adc_read() * 3300 / 4096;
+        }
+
+        static void run_command(const char *line) {
+            if (strcmp(line, "help") == 0) {
+                printf("commands: %s\n", COMMANDS);
+            } else if (strcmp(line, "read") == 0) {
+                printf("%d mV\n", read_mv());
+            } else {
+                printf("unknown command: %s\n", line);
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            adc_init();
+            adc_gpio_init(26);
+            adc_select_input(0);
+            printf("logger ready\n");
+            char line[32];
+
+            while (true) {
+                if (read_line(line, sizeof line)) {
+                    run_command(line);
+                }
+                sleep_ms(1);
+            }
+        }
+    hints:
+      - "mV = reading * 3300 / 4096"
+      - Another else if in the function that runs the commands.
+    check:
+      - prints: logger ready
+      - send: "help\n"
+      - prints: "commands: help, read*"
+      - turn: 0.25
+      - wait: 10
+      - send: "read\n"
+      - prints: "*"
+        between: [780, 870]
+      - turn: 0.75
+      - wait: 10
+      - send: "read\n"
+      - prints: "*"
+        between: [2430, 2520]
+  - id: logger-ring
+    title: Remember the last values
+    lesson: |
+      The logger should sample by itself, every 50 ms, and keep the last 32 values. The array is used in a circle: after the last place comes the first one again. This is the **ring buffer** that you know from the module about UART.
+
+      It is enough to count how many samples there ever were. The place of the next one is `taken % 32`. The newest is at `(taken - 1) % 32`, the one before at `(taken - 2) % 32`, and so on.
+
+      There are two jobs in one loop now, sampling and commands. Neither may wait for the other. `time_reached(next)` says whether the next sample is due.
+
+      `dump` has an argument, the number of samples. `strncmp(line, "dump ", 5)` compares only the first 5 characters, and `strtoul` reads the number after them.
+    task: |
+      Take a sample every **50 ms**, and keep the last **32**. `dump 5` prints the last 5 samples, the **oldest first**, each as `1650 mV`, and then `5 samples`. If fewer are there, print those, and their number.
+    solution:
+      bench:
+        - pot e40
+        - wire black GND a40
+        - wire green GP26 a41
+        - wire red 3V3 a42
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+
+        #define COMMANDS "help, read, dump N"
+        #define ROOM 32
+        #define PERIOD_MS 50
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static int read_mv(void) {
+            return adc_read() * 3300 / 4096;
+        }
+
+        // The last ROOM samples. When it is full, the oldest makes way.
+        static int samples[ROOM];
+        static uint32_t taken;   // how many there ever were
+
+        static void store(int mv) {
+            samples[taken % ROOM] = mv;
+            taken++;
+        }
+
+        static uint32_t kept(void) {
+            return taken < ROOM ? taken : ROOM;
+        }
+
+        // The sample that was taken `age` samples before the newest one.
+        static int sample(uint32_t age) {
+            return samples[(taken - 1 - age) % ROOM];
+        }
+
+        static void dump(uint32_t count) {
+            if (count > kept()) {
+                count = kept();
+            }
+            for (uint32_t age = count; age > 0; age--) {
+                printf("%d mV\n", sample(age - 1));
+            }
+            printf("%u samples\n", count);
+        }
+
+        static void run_command(const char *line) {
+            if (strcmp(line, "help") == 0) {
+                printf("commands: %s\n", COMMANDS);
+            } else if (strcmp(line, "read") == 0) {
+                printf("%d mV\n", read_mv());
+            } else if (strncmp(line, "dump ", 5) == 0) {
+                dump(strtoul(line + 5, NULL, 10));
+            } else {
+                printf("unknown command: %s\n", line);
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            adc_init();
+            adc_gpio_init(26);
+            adc_select_input(0);
+            printf("logger ready\n");
+            char line[32];
+            absolute_time_t next = get_absolute_time();
+
+            while (true) {
+                if (time_reached(next)) {
+                    next = delayed_by_ms(next, PERIOD_MS);
+                    store(read_mv());
+                }
+                if (read_line(line, sizeof line)) {
+                    run_command(line);
+                }
+                sleep_ms(1);
+            }
+        }
+    hints:
+      - Sampling and commands both go into the main loop. Neither of them sleeps for long.
+      - "kept = taken < 32 ? taken : 32"
+      - Count the age down from count - 1 to 0, and print samples[(taken - 1 - age) % 32].
+    check:
+      - prints: logger ready
+      - turn: 0.25
+      - wait: 1000
+      - turn: 0.75
+      - wait: 130
+      - send: "dump 4\n"
+      - prints: "*"
+        between: [780, 870]
+      - prints: "*"
+        between: [780, 2520]
+      - prints: "*"
+        between: [2430, 2520]
+      - prints: "*"
+        between: [2430, 2520]
+      - prints: 4 samples
+      - wait: 1000
+      - send: "dump 1\n"
+      - prints: "*"
+        between: [2430, 2520]
+      - prints: 1 samples
+      - wait: 1000
+      - send: "dump 0\n"
+      - prints: 0 samples
+  - id: logger-stats
+    title: Statistics and settings
+    lesson: |
+      Nobody reads thousands of lines. A good logger can also sum up: the lowest value, the highest, and the mean of what it keeps.
+
+      And its pace should be a setting. Whatever comes from outside has to be **checked**. A rate of 0 would make the program do nothing but sample. `strtoul` tells you through its second argument where the number ended. If that is not the end of the text, there was something else in it.
+
+      When the rate changes, the old samples no longer fit. Forget them.
+    task: |
+      Add two commands. `stats` prints three lines, `low 800 mV`, `high 2400 mV` and `mean 1600 mV`, for the samples that are kept, or `no samples`. `rate 20` sets the time between two samples to 20 ms, forgets the old ones, and prints `rate 20 ms`. Anything but a whole number from 10 to 10000 prints `rate must be 10 to 10000`, and changes nothing.
+    solution:
+      bench:
+        - pot e40
+        - wire black GND a40
+        - wire green GP26 a41
+        - wire red 3V3 a42
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+
+        #define COMMANDS "help, read, dump N, stats, rate MS"
+        #define ROOM 32
+
+        static uint32_t period_ms = 50;
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static int read_mv(void) {
+            return adc_read() * 3300 / 4096;
+        }
+
+        // The last ROOM samples. When it is full, the oldest makes way.
+        static int samples[ROOM];
+        static uint32_t taken;   // how many there ever were
+
+        static void store(int mv) {
+            samples[taken % ROOM] = mv;
+            taken++;
+        }
+
+        static uint32_t kept(void) {
+            return taken < ROOM ? taken : ROOM;
+        }
+
+        // The sample that was taken `age` samples before the newest one.
+        static int sample(uint32_t age) {
+            return samples[(taken - 1 - age) % ROOM];
+        }
+
+        static void dump(uint32_t count) {
+            if (count > kept()) {
+                count = kept();
+            }
+            for (uint32_t age = count; age > 0; age--) {
+                printf("%d mV\n", sample(age - 1));
+            }
+            printf("%u samples\n", count);
+        }
+
+        static void stats(void) {
+            if (kept() == 0) {
+                printf("no samples\n");
+                return;
+            }
+            int low = sample(0);
+            int high = low;
+            int sum = 0;
+            for (uint32_t age = 0; age < kept(); age++) {
+                int mv = sample(age);
+                low = mv < low ? mv : low;
+                high = mv > high ? mv : high;
+                sum += mv;
+            }
+            printf("low %d mV\n", low);
+            printf("high %d mV\n", high);
+            printf("mean %d mV\n", sum / (int)kept());
+        }
+
+        static void set_rate(const char *text) {
+            char *end;
+            unsigned long ms = strtoul(text, &end, 10);
+            if (end == text || *end != '\0' || ms < 10 || ms > 10000) {
+                printf("rate must be 10 to 10000\n");
+                return;
+            }
+            period_ms = ms;
+            taken = 0;
+            printf("rate %u ms\n", period_ms);
+        }
+
+        static void run_command(const char *line) {
+            if (strcmp(line, "help") == 0) {
+                printf("commands: %s\n", COMMANDS);
+            } else if (strcmp(line, "read") == 0) {
+                printf("%d mV\n", read_mv());
+            } else if (strncmp(line, "dump ", 5) == 0) {
+                dump(strtoul(line + 5, NULL, 10));
+            } else if (strcmp(line, "stats") == 0) {
+                stats();
+            } else if (strncmp(line, "rate ", 5) == 0) {
+                set_rate(line + 5);
+            } else {
+                printf("unknown command: %s\n", line);
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            adc_init();
+            adc_gpio_init(26);
+            adc_select_input(0);
+            printf("logger ready\n");
+            char line[32];
+            absolute_time_t next = get_absolute_time();
+
+            while (true) {
+                if (time_reached(next)) {
+                    next = delayed_by_ms(next, period_ms);
+                    store(read_mv());
+                }
+                if (read_line(line, sizeof line)) {
+                    run_command(line);
+                }
+                sleep_ms(1);
+            }
+        }
+    hints:
+      - Start low and high with the newest sample, then go through all of them.
+      - The period is a variable now, no longer a #define.
+      - "strtoul(text, &end, 10); if end == text there was no number, and if *end is not 0 there was more."
+    check:
+      - prints: logger ready
+      - turn: 0.25
+      - wait: 1700
+      - turn: 0.75
+      - send: "rate 20\n"
+      - prints: rate 20 ms
+      - wait: 300
+      - turn: 0.25
+      - wait: 300
+      - send: "stats\n"
+      - prints: low *
+        between: [780, 870]
+      - prints: high *
+        between: [2430, 2520]
+      - prints: mean *
+        between: [1550, 1750]
+      - send: "rate 0\n"
+      - prints: rate must be 10 to 10000
+      - send: "rate 20x\n"
+      - prints: rate must be 10 to 10000
+      - send: "rate fast\n"
+      - prints: rate must be 10 to 10000
+      - wait: 700
+      - send: "stats\n"
+      - prints: low *
+        between: [780, 870]
+      - prints: high *
+        between: [780, 870]
+      - prints: mean *
+        between: [780, 870]

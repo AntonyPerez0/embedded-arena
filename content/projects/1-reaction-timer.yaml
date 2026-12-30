@@ -1,0 +1,377 @@
+id: reaction-timer
+title: Reaction timer
+summary: A light comes on after a random time. How fast do you press the button? You need an LED, a button, a clock and a small state machine.
+start:
+  bench: []
+  code: |
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include "pico/stdlib.h"
+
+    #define LED 15
+    #define BUTTON 14
+
+    int main(void) {
+        stdio_init_all();
+
+        while (true) {
+        }
+    }
+milestones:
+  - id: reaction-light
+    title: A light at a random time
+    lesson: |
+      In this project you build a game that measures how fast you react. Each milestone goes on from your own work in the one before.
+
+      First comes the light. If it always came after two seconds, you would press by heart. So the wait has to be random, between 1 and 3 seconds.
+
+      `rand()` from `stdlib.h` gives a number that looks random, and `rand() % 2000` one from 0 to 1999. But it is only a formula. After each reset it gives the same row of numbers. A **seed** starts the row somewhere else:
+
+      ```c
+      srand(time_us_32());
+      ```
+
+      Later on, the moment at which somebody presses the button is a good seed. Nobody can press at the same microsecond twice.
+    task: |
+      Put a **red LED** with a 330 Ω resistor on GP15. In the program, wait for a random time from **1 to 3 seconds** with the LED dark, then switch it on, and leave it on.
+    solution:
+      bench: &lamp
+        - resistor 330 e25 e29
+        - led red d29 d30
+        - wire yellow GP15 a25
+        - wire black GND a30
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+
+        #define LED 15
+        #define BUTTON 14
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(LED);
+            gpio_set_dir(LED, GPIO_OUT);
+            srand(time_us_32());
+
+            sleep_ms(1000 + rand() % 2000);
+            gpio_put(LED, 1);
+
+            while (true) {
+            }
+        }
+    hints:
+      - "The circuit is the one from the first module: GP15, resistor, long leg, short leg, GND."
+      - "sleep_ms(1000 + rand() % 2000);"
+    check:
+      - dark: red
+        for: 950
+      - lights: red
+        within: 2200
+      - lit: red
+        for: 200
+  - id: reaction-measure
+    title: Measure the reaction
+    lesson: |
+      Now the button. It goes between GP14 and GND, and the pull-up in the chip holds the pin high until it is pressed.
+
+      Note the time when the light comes on, wait for the press, and take the difference:
+
+      ```c
+      uint32_t lit_at = time_us_32();
+      while (gpio_get(BUTTON)) {
+      }
+      uint32_t ms = (time_us_32() - lit_at) / 1000;
+      ```
+
+      Bounce does no harm here. The first contact is what counts.
+
+      For the next round the button has to be released, and to have stopped bouncing. Otherwise the same press counts twice.
+    task: |
+      Add a **button** between GP14 and GND. After the light comes on, wait for the press, switch the LED off, and print `reaction 250 ms` with the real time. Then wait until the button is up again, and start a **new round**.
+    solution:
+      bench: &game
+        - resistor 330 e25 e29
+        - led red d29 d30
+        - wire yellow GP15 a25
+        - wire black GND a30
+        - button e40
+        - wire blue GP14 a40
+        - wire black GND j42
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+
+        #define LED 15
+        #define BUTTON 14
+
+        static bool is_down(void) {
+            return !gpio_get(BUTTON);
+        }
+
+        static void wait_for_release(void) {
+            do {
+                sleep_ms(20);   // the contacts bounce
+            } while (is_down());
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(LED);
+            gpio_set_dir(LED, GPIO_OUT);
+            gpio_init(BUTTON);
+            gpio_pull_up(BUTTON);
+
+            while (true) {
+                srand(time_us_32());
+                sleep_ms(1000 + rand() % 2000);
+                gpio_put(LED, 1);
+                uint32_t lit_at = time_us_32();
+                while (!is_down()) {
+                }
+                uint32_t ms = (time_us_32() - lit_at) / 1000;
+                gpio_put(LED, 0);
+                printf("reaction %u ms\n", ms);
+                wait_for_release();
+            }
+        }
+    hints:
+      - Remember gpio_pull_up(BUTTON). Down reads as 0.
+      - Put the round into the while loop, from the random wait to the release of the button.
+    check:
+      - wait: 900
+      - dark: red
+      - lights: red
+        within: 2300
+      - wait: 250
+      - press: button
+      - prints: reaction *
+        between: [247, 256]
+      - wait: 100
+      - release: button
+      - dark: red
+        for: 900
+      - lights: red
+        within: 2300
+      - wait: 400
+      - press: button
+      - prints: reaction *
+        between: [397, 406]
+  - id: reaction-too-early
+    title: No cheating
+    lesson: |
+      Whoever holds the button down gets a reaction of 0 ms. The program has to watch the button **while it waits**, too.
+
+      `sleep_ms` cannot do two things at once. Use a loop that looks at the button, and ends when the time is up:
+
+      ```c
+      absolute_time_t end = make_timeout_time_ms(ms);
+      while (!time_reached(end)) {
+          if (is_down()) {
+              return false;   // too early
+          }
+          sleep_ms(1);
+      }
+      return true;
+      ```
+
+      A function that says how the wait ended keeps `main` readable. You have two states now, *waiting* and *lit*, and different events that end them. That is a small state machine.
+    task: |
+      When the button is pressed **before** the light comes on, print `too early` and start a new round after the release. The light must not come on in the round that was spoilt.
+    solution:
+      bench: *game
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+
+        #define LED 15
+        #define BUTTON 14
+
+        static bool is_down(void) {
+            return !gpio_get(BUTTON);
+        }
+
+        static void wait_for_release(void) {
+            do {
+                sleep_ms(20);   // the contacts bounce
+            } while (is_down());
+        }
+
+        // False when somebody pressed the button before the time was up.
+        static bool wait_untouched(uint32_t ms) {
+            absolute_time_t end = make_timeout_time_ms(ms);
+            while (!time_reached(end)) {
+                if (is_down()) {
+                    return false;
+                }
+                sleep_ms(1);
+            }
+            return true;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(LED);
+            gpio_set_dir(LED, GPIO_OUT);
+            gpio_init(BUTTON);
+            gpio_pull_up(BUTTON);
+
+            while (true) {
+                srand(time_us_32());
+                if (!wait_untouched(1000 + rand() % 2000)) {
+                    printf("too early\n");
+                    wait_for_release();
+                    continue;
+                }
+                gpio_put(LED, 1);
+                uint32_t lit_at = time_us_32();
+                while (!is_down()) {
+                }
+                uint32_t ms = (time_us_32() - lit_at) / 1000;
+                gpio_put(LED, 0);
+                printf("reaction %u ms\n", ms);
+                wait_for_release();
+            }
+        }
+    hints:
+      - Replace the sleep_ms of the random wait by a function that also looks at the button.
+      - "continue goes to the next round of the loop at once."
+    check:
+      - wait: 500
+      - press: button
+      - prints: too early
+      - wait: 100
+      - release: button
+      - dark: red
+        for: 900
+      - lights: red
+        within: 2300
+      - wait: 200
+      - press: button
+      - prints: reaction *
+        between: [197, 206]
+      - release: button
+      - dark: red
+        for: 900
+  - id: reaction-best
+    title: Best and average
+    lesson: |
+      One try says little. Three are a game. After three good rounds, print the best time and the average, and start over.
+
+      Keep the times in an array. The function that adds them up gets the array and its length, and touches no pin. You could test it with the methods of the module about testing.
+
+      A spoilt round does not count. So count the good ones, and not the turns of the loop.
+    task: |
+      After every **three good rounds**, print two more lines, `best 200 ms` and `average 250 ms`, with the real numbers. Then the counting starts again. A round that was too early does not count.
+    solution:
+      bench: *game
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+
+        #define LED 15
+        #define BUTTON 14
+        #define ROUNDS 3
+
+        static bool is_down(void) {
+            return !gpio_get(BUTTON);
+        }
+
+        static void wait_for_release(void) {
+            do {
+                sleep_ms(20);   // the contacts bounce
+            } while (is_down());
+        }
+
+        // False when somebody pressed the button before the time was up.
+        static bool wait_untouched(uint32_t ms) {
+            absolute_time_t end = make_timeout_time_ms(ms);
+            while (!time_reached(end)) {
+                if (is_down()) {
+                    return false;
+                }
+                sleep_ms(1);
+            }
+            return true;
+        }
+
+        static void report(const uint32_t *times, int count) {
+            uint32_t best = times[0];
+            uint32_t sum = 0;
+            for (int i = 0; i < count; i++) {
+                if (times[i] < best) {
+                    best = times[i];
+                }
+                sum += times[i];
+            }
+            printf("best %u ms\n", best);
+            printf("average %u ms\n", sum / count);
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(LED);
+            gpio_set_dir(LED, GPIO_OUT);
+            gpio_init(BUTTON);
+            gpio_pull_up(BUTTON);
+            uint32_t times[ROUNDS];
+            int count = 0;
+
+            while (true) {
+                srand(time_us_32());
+                if (!wait_untouched(1000 + rand() % 2000)) {
+                    printf("too early\n");
+                    wait_for_release();
+                    continue;
+                }
+                gpio_put(LED, 1);
+                uint32_t lit_at = time_us_32();
+                while (!is_down()) {
+                }
+                uint32_t ms = (time_us_32() - lit_at) / 1000;
+                gpio_put(LED, 0);
+                printf("reaction %u ms\n", ms);
+                times[count++] = ms;
+                if (count == ROUNDS) {
+                    report(times, count);
+                    count = 0;
+                }
+                wait_for_release();
+            }
+        }
+    hints:
+      - Store the time after each good round, and count it. When the count is 3, report and set it back to 0.
+      - The best time is the smallest. Start with the first one.
+    check:
+      - lights: red
+        within: 3200
+      - wait: 300
+      - press: button
+      - prints: reaction *
+      - wait: 100
+      - release: button
+      - wait: 300
+      - press: button
+      - prints: too early
+      - wait: 100
+      - release: button
+      - lights: red
+        within: 3200
+      - wait: 200
+      - press: button
+      - prints: reaction *
+      - wait: 100
+      - release: button
+      - quiet: 100
+      - lights: red
+        within: 3200
+      - wait: 250
+      - press: button
+      - prints: reaction *
+      - prints: best *
+        between: [197, 206]
+      - prints: average *
+        between: [247, 256]

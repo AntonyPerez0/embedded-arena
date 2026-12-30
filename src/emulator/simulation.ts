@@ -16,6 +16,7 @@ import { Trace } from "../instruments/trace.ts";
 import { Buses, type I2cChip, type SpiChip } from "./buses.ts";
 import { whatHappened } from "./damage.ts";
 import { Pico, type Fault } from "./pico.ts";
+import { watchTasks, type Kernel, type Slice } from "./tasks.ts";
 
 const MS = 1e6;
 /** The firmware runs in steps of this much simulated time. What a learner does takes effect between two of them. */
@@ -64,6 +65,8 @@ export class Simulation {
   onDamage: (damage: Damage) => void = () => {};
   /** The program did something that the chip refuses. */
   onFault: (fault: Fault) => void = () => {};
+  /** The watchdog has reset the chip, and the program starts anew in another `pico`. */
+  onReboot: () => void = () => {};
   /** Simulated time since the bench was opened. */
   nanos = 0;
   private board: Board;
@@ -71,6 +74,9 @@ export class Simulation {
   /** The chip while a program is in it. A debugger looks into it and halts it. */
   pico: Pico | null = null;
   private image: Uint8Array | null = null;
+  private kernel: Kernel | null = null;
+  /** Which FreeRTOS task had the core when, since the program started. Empty unless `load` was told of the kernel. */
+  schedule: Slice[] = [];
   /** When the running firmware was started. */
   private started = 0;
   private readonly levels = new Array<boolean>(30).fill(false);
@@ -141,6 +147,7 @@ export class Simulation {
     for (const id of this.pressed) {
       if (!board.parts.some((part) => part.id === id)) this.pressed.delete(id);
       else if (!this.contacts.some((contact) => contact.id === id)) this.circuit.contact(id, true);
+      this.circuit.hold(id, true);
     }
     this.equip();
     this.readPins();
@@ -183,16 +190,23 @@ export class Simulation {
     this.meterIsSteady = false;
   }
 
-  /** Put a firmware image in the Pico and start it, or null to hold the Pico in reset. */
-  load(image: Uint8Array | null): void {
-    this.flow(this.nanos);
+  /** Put a firmware image in the Pico and start it, or null to hold the Pico in reset. With `kernel` the tasks are recorded. */
+  load(image: Uint8Array | null, kernel: Kernel | null = null): void {
+    this.schedule = [];
     this.image = image;
+    this.kernel = kernel;
     this.input = [];
+    this.start(image && new Pico(image));
+  }
+
+  private start(chip: Pico | null): void {
+    this.flow(this.nanos);
     this.levels.fill(false);
     this.started = this.nanos;
-    this.pico = image && new Pico(image);
+    this.pico = chip;
     const { pico } = this;
     if (pico) {
+      if (this.kernel) watchTasks(pico, this.kernel, (task, resumed) => void this.schedule.push({ task, from: this.started + pico.nanos, resumed }));
       pico.onSerial = (byte) => this.onSerial(byte);
       pico.onFault = (fault) => this.onFault(fault);
       pico.onPin = (pin, _, nanos) => {
@@ -225,7 +239,7 @@ export class Simulation {
   }
 
   reset(): void {
-    this.load(this.image);
+    this.load(this.image, this.kernel);
   }
 
   get running(): boolean {
@@ -239,7 +253,7 @@ export class Simulation {
 
   /**
    * Press a part or let it go. A button's contacts bounce for a few milliseconds, a little differently each time.
-   * A finger on a light sensor shades it, one on a temperature sensor warms it, and a tap shakes an accelerometer.
+   * A finger on a light sensor shades it, one on a temperature sensor warms it, one on a motor's shaft slows it, and a tap shakes an accelerometer.
    */
   press(id: string, down: boolean): void {
     if (this.pressed.has(id) === down) return;
@@ -247,6 +261,8 @@ export class Simulation {
     else this.pressed.delete(id);
     const sensor = this.sensors.get(id);
     if (sensor?.adxl && down) sensor.is = FINGER.tap;
+    this.flow(this.nanos);
+    this.circuit.hold(id, down);
     if (!this.board.parts.some((part) => part.id === id && part.kind === "button")) return;
     this.contacts = this.contacts.filter((contact) => contact.id !== id);
     let at = this.nanos;
@@ -363,20 +379,24 @@ export class Simulation {
 
   /** False when a debugger halted the program on the way. */
   private runTo(nanos: number): boolean {
-    const { pico } = this;
-    if (!pico) {
+    if (!this.pico) {
       this.nanos = Math.max(this.nanos, nanos);
       return true;
     }
-    while (this.nanos < nanos && !pico.halted) {
+    while (this.nanos < nanos && !this.pico.halted) {
+      const { pico } = this;
       pico.runUntil((this.circuit.moving ? Math.min(nanos, this.nanos + SLICE) : nanos) - this.started);
       this.nanos = this.started + pico.nanos;
       if (this.circuit.moving) {
         this.flow(this.nanos);
         this.applyVolts();
       }
+      if (pico.hasExpired) {
+        this.start(new Pico(this.image!, pico));
+        this.onReboot();
+      }
     }
-    return !pico.halted;
+    return !this.pico.halted;
   }
 
   /** Let the circuit work up to a moment: charges flow, motors turn, parts warm up, and the eye and the instruments take in what they see. */

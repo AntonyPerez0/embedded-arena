@@ -99,7 +99,7 @@ const LYING: Partial<Record<Kind, { high: number; flat: boolean }>> = {
 };
 const STANDS = { high: 6, flat: false };
 /** What a finger can do something to, other than pick it up. */
-const SENSES: Kind[] = ["ldr", "ntc", "thermometer", "accelerometer"];
+const SENSES: Kind[] = ["ldr", "ntc", "thermometer", "accelerometer", "motor"];
 /** Where a lead leaves a body: hardly any plug there. */
 const ROOT: Tip = { length: 3, radius: 0.8 };
 /** Where the probes of an instrument lie while they touch nothing, as x and z, and which way their leads point. */

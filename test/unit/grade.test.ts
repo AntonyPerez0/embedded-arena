@@ -24,6 +24,7 @@ type Script = {
   /** The voltage changes at a probed point during the millisecond before `now`, as times in microseconds from the start of that millisecond. */
   wave?: (now: number) => [us: number, volts: number][];
   values?: (now: number) => Record<string, number>;
+  schedule?: Rig["schedule"];
 };
 
 function fake(script: Script) {
@@ -49,6 +50,7 @@ function fake(script: Script) {
     volts: (point) => script.volts?.(point, now),
     readings: () => ({ leds: {}, values: script.values?.(now) ?? {}, supply: null, faults: script.faults?.(now) ?? [], meter: script.meter?.(now) ?? null }),
     get nanos() { return now * 1e6; },
+    get schedule() { return script.schedule ?? []; },
     setBoard: (next) => void boards.push(next),
     probe: (point) => {
       probed.push(point);
@@ -173,6 +175,21 @@ describe("why an LED is dark, on the real circuit", () => {
   });
 });
 
+describe("an LED that comes on", () => {
+  const at = (ms: number, amps = 0.004): Script => ({ amps: (_, now) => (now === ms ? amps : 0) });
+  const check: Check[] = [{ lights: "red", within: 50 }];
+
+  test("ends the wait at once, and has until the end of it", () => {
+    const rig = fake(at(20));
+    expect(grade(check, layout(FOUR), rig.rig)).toEqual({ passed: true, reason: "" });
+    expect(rig.time()).toBe(20);
+    expect(why(check, at(50))).toBe("passed");
+    expect(why(check, at(51))).toContain("The red LED did not come on within 50 ms. Nothing else is connected");
+    expect(why(check, at(20, LIT_AMPS))).toContain("did not come on");
+    expect(why([{ lights: "blue", within: 5 }], {})).toBe("There is no blue LED on the bench. Add one.");
+  });
+});
+
 describe("patterns", () => {
   const check = (pattern: string[], times = 2): Check[] => [{ pattern, times }];
   const blink = check(["red 100", "off 100"]);
@@ -272,6 +289,19 @@ describe("the console", () => {
     expect(why([{ prints: "a" }], says("a\n", 1500))).toBe("passed");
     expect(why([{ prints: "a" }], says("a\n", 1501))).toBe('The program printed nothing more. The check expected the line "a".');
     expect(why([{ prints: "a" }], says("a"))).toBe('The program printed "a" without ending the line. Put \\n at the end. The check expected "a".');
+  });
+
+  test("a line that comes later may have others before it, and has its time to arrive", () => {
+    const check = (within: number): Check[] => [{ later: "up*", within }];
+    const lines = (at: number): Script => ({ serial: (now) => (now === at ? "up 1\r\n" : now % 10 === 0 ? "log\r\n" : "") });
+    expect(why(check(100), lines(95))).toBe("passed");
+    expect(why(check(95), lines(95))).toBe("passed");
+    expect(why(check(94), lines(95))).toBe('The program did not print "up*" within 94 ms.');
+    // It goes on reading after that line.
+    expect(why([...check(100), { prints: "log" }], lines(95))).toBe("passed");
+    const late = fake({ serial: (now) => (now % 10 === 0 ? "log\n" : "") });
+    grade([{ wait: 5 }, ...check(94)], layout([]), late.rig);
+    expect(late.time()).toBe(99);
   });
 
   test("quiet means that nothing more is printed, not even part of a line", () => {
@@ -430,6 +460,34 @@ describe("what a pin does", () => {
     expect(steady((now) => (now === 1 ? start : now === 51 ? [[0, 0]] : []))).toBe("passed");
   });
 
+  /** The pin is high from the first to the second time of each pair, in ms. */
+  const high = (...times: [number, number][]): Script["wave"] => (now) => [
+    ...(now === 1 ? [[0, 0] as [number, number]] : []),
+    ...times.flatMap(([up, down]) => [[up, 3.3], [down, 0]]).filter(([ms]) => Math.floor(ms) === now - 1).map(([ms, volts]): [number, number] => [(ms - now + 1) * 1000, volts]),
+  ];
+
+  test("the longest time that a pin is high has to stay below its limit", () => {
+    const longest = (wave: Script["wave"], below = 8) => why([{ longest: "GP15", below, for: 100 }], { wave }, PIN);
+    expect(longest(high([10, 12], [30, 37.9], [50, 51]))).toBe("passed");
+    expect(longest(high([10, 12], [30, 38], [50, 51]))).toBe("GP15 was high for 8.0 ms at one time. It should always be less than 8 ms.");
+    expect(longest(high([10, 11], [80, 200]))).toContain("GP15 was high for 20.0 ms");
+    expect(longest(high([95, 200]))).toBe("passed");
+    // A pulse without any length does not last until the next one ends.
+    expect(longest(high([10, 10], [30, 31]))).toBe("passed");
+    expect(longest(high([200, 201]))).toBe("GP15 never went high in 100 ms.");
+  });
+
+  test("a rhythm is judged by its worst beat", () => {
+    const rhythm = (...ups: number[]) => why([{ rhythm: "GP15", every: 10, within: 0.5, for: 100 }], { wave: high(...ups.map((up): [number, number] => [up, up + 1])) }, PIN);
+    expect(rhythm(5, 15, 25)).toBe("passed");
+    expect(rhythm(5, 15.5, 25, 35)).toBe("passed");
+    expect(rhythm(5, 15, 25.625, 35, 45)).toBe("GP15 went up 10.63 ms after the last time. It should be 10 ms, and at most 0.5 ms more or less.");
+    expect(rhythm(5, 15.25, 24.5, 34.5)).toContain("GP15 went up 9.25 ms after");
+    // How long each pulse is does not matter.
+    expect(why([{ rhythm: "GP15", every: 10, within: 0.5, for: 100 }], { wave: high([5, 6], [15, 19], [25, 26]) }, PIN)).toBe("passed");
+    expect(rhythm(5, 15)).toBe("GP15 should go up every 10 ms. The check saw it go up 2 times in 100 ms.");
+  });
+
   /** A UART that says a text at some baud, one byte every 2 ms from 3 ms on. */
   const says = (text: string, baud: number, isWhole = true): Script["wave"] => (now) => {
     if (now === 1) return [[0, 3.3]];
@@ -457,6 +515,67 @@ describe("what a pin does", () => {
     const peak = (volts: number) => why([{ peak: "GP15", below: 10, for: 5 }], { wave: (now) => (now === 1 ? [[0, 1]] : now === 3 ? [[10, volts], [20, 0]] : []) }, PIN);
     expect(peak(9.9)).toBe("passed");
     expect(peak(10)).toBe("The voltage at GP15 goes up to 10 V. It should stay below 10 V.");
+  });
+});
+
+describe("tasks", () => {
+  /** Slices from the times at which they begin, in ms. A "+" after a name means that it goes on. */
+  const plan = (...slices: [ms: number, name: string][]): Script => ({ schedule: slices.map(([ms, name]) => ({ task: name.replace("+", ""), from: ms * 1e6, resumed: name.endsWith("+") })) });
+  /** `a` starts at each of these times and works for a millisecond. */
+  const starts = (...times: number[]) => plan(...times.flatMap((ms): [number, string][] => [[ms, "a"], [ms + 1, "IDLE"]]));
+
+  test("a task starts its work at an even pace, within 2 ms or a tenth", () => {
+    const every = (script: Script, period: number, ms = 200) => why([{ task: "a", every: period, for: ms }], script);
+    expect(every(starts(0, 10, 20), 10)).toBe("passed");
+    expect(every(starts(0, 12, 22, 30), 10)).toBe("passed");
+    expect(every(starts(0, 12.5, 22), 10)).toBe('The task "a" started its work 12.5 ms after the last time. It should be every 10 ms.');
+    expect(every(starts(0, 10, 17.5), 10)).toContain("7.5 ms after the last time");
+    expect(every(starts(0, 55, 110), 50)).toBe("passed");
+    expect(every(starts(0, 50, 105.5), 50)).toContain("55.5 ms after the last time");
+    expect(every(starts(0, 10), 10)).toBe('The task "a" should start its work every 10 ms. It started 2 times in 200 ms.');
+    // What it goes on with after another task cut in is no new start.
+    expect(every(plan([0, "a"], [3, "b"], [4, "a+"], [10, "a"], [20, "a"]), 10)).toBe("passed");
+  });
+
+  test("only starts during the check count, the first moment included", () => {
+    const later = (script: Script) => why([{ wait: 5 }, { task: "a", every: 10, for: 100 }], script);
+    expect(later(starts(0, 5, 15, 25))).toBe("passed");
+    expect(later(starts(4, 15, 25))).toContain("started 2 times");
+  });
+
+  test("a task that never ran, and a program without tasks, are said", () => {
+    const every: Check[] = [{ task: "a", every: 10, for: 50 }];
+    expect(why(every, {})).toBe("No FreeRTOS task runs. Create the tasks, then call vTaskStartScheduler().");
+    expect(why(every, plan([0, "IDLE"], [3, "b"], [4, "c"], [5, "b"], [6, "IDLE"]))).toBe('No task with the name "a" ran. These did: b, c.');
+    expect(why(every, plan([0, "IDLE"]))).toBe('No task with the name "a" ran. None of your tasks did.');
+    // One that ran before the check, and not in it, did not run.
+    expect(why([{ wait: 20 }, ...every], plan([0, "a"], [20, "b"]))).toBe('No task with the name "a" ran. These did: b.');
+    expect(why([{ wait: 20 }, ...every], plan([0, "a"], [21, "b"]))).toContain('The task "a" should start');
+  });
+
+  test("a share is of the time that the check watched", () => {
+    const share = (low: number, high: number, script: Script) => why([{ wait: 10 }, { task: "a", share: [low, high], for: 100 }], script);
+    // 10 ms at the start, 5 in the middle, and 10 at the end.
+    const script = plan([0, "a"], [20, "IDLE"], [50, "a"], [55, "IDLE"], [100, "a+"]);
+    expect(share(25, 30, script)).toBe("passed");
+    expect(share(20, 25, script)).toBe("passed");
+    expect(share(26, 30, script)).toBe('The task "a" had the core for 25 % of the time. It should be 26 to 30 %.');
+    expect(share(20, 24, script)).toContain("for 25 % of the time");
+    expect(share(0, 5, plan([0, "IDLE"]))).toBe("passed");
+    expect(share(5, 6, plan([0, "IDLE"], [50, "a"], [55, "IDLE"]))).toBe("passed");
+  });
+
+  test("tasks start in turn, wherever the check comes in", () => {
+    const order = (script: Script) => why([{ order: ["a", "b", "c"], for: 100 }], script);
+    const turns = (names: string) => plan(...[...names].map((name, i): [number, string] => [i, name === "-" ? "IDLE" : name]));
+    expect(order(turns("abc-abc"))).toBe("passed");
+    expect(order(turns("cab-xcab"))).toBe("passed");
+    expect(order(turns("abc-acb"))).toBe('After the task "a" the check expected "b" to start, and "c" did.');
+    expect(order(turns("acabcabc"))).toContain('and "c" did.');
+    expect(order(turns("abca-b"))).toBe("The tasks a, b, c should run in turn, again and again. In 100 ms they started only 5 times in all.");
+    expect(order(turns("abab"))).toBe('No task with the name "c" ran. These did: a, b.');
+    expect(order(plan([0, "a"], [1, "b"], [2, "a+"], [3, "c"], [4, "a"], [5, "b"], [6, "c"]))).toBe("passed");
+    expect(why([{ wait: 2 }, { order: ["a", "b"], for: 50 }], turns("aababab"))).toBe("passed");
   });
 });
 

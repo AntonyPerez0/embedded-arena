@@ -1,0 +1,426 @@
+number: 23
+phase: 6
+title: FreeRTOS tasks
+summary: Tasks, priorities, states, exact delays and stacks.
+steps:
+  - id: two-tasks
+    title: A loop for each job
+    lesson: |
+      In a super-loop every job has to be cut into short pieces. A **real-time operating system** (RTOS) takes that work from you. Each job is a **task**: a function with a loop of its own, written as if it had the core to itself. The **scheduler** switches between them.
+
+      FreeRTOS is the most widely used one. This is the real kernel, not an imitation.
+
+      ```c
+      #include "FreeRTOS.h"
+      #include "task.h"
+
+      static void blink(void *arg) {
+          while (true) {
+              gpio_xor_mask(1u << 15);
+              vTaskDelay(pdMS_TO_TICKS(500));
+          }
+      }
+
+      xTaskCreate(blink, "blink", 256, NULL, 1, NULL);
+      vTaskStartScheduler();
+      ```
+
+      `xTaskCreate` takes the function, a name for the debugger, the size of its stack in words of 4 bytes, an argument, the priority, and where to put a handle. `vTaskStartScheduler` never returns.
+
+      `vTaskDelay` is not `sleep_ms`. It tells the scheduler: I need nothing for this long, let others run. Time is counted in **ticks**, here 1000 each second. `pdMS_TO_TICKS` turns milliseconds into ticks.
+
+      A task function must never return.
+    challenges:
+      - id: second-task
+        task: |
+          The task `slow` flips the red LED on GP15 every 200 ms. Add a **second task** with the name `fast` that flips the green LED on GP12 every 50 ms. Do not change `slow`.
+        bench: &two
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire green GP12 a35
+          - wire black GND a40
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static void slow(void *arg) {
+              (void)arg;
+              while (true) {
+                  gpio_xor_mask(1u << 15);
+                  vTaskDelay(pdMS_TO_TICKS(200));
+              }
+          }
+
+          int main(void) {
+              gpio_init_mask(1u << 15 | 1u << 12);
+              gpio_set_dir_out_masked(1u << 15 | 1u << 12);
+              xTaskCreate(slow, "slow", 256, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: *two
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static void slow(void *arg) {
+                (void)arg;
+                while (true) {
+                    gpio_xor_mask(1u << 15);
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                }
+            }
+
+            static void fast(void *arg) {
+                (void)arg;
+                while (true) {
+                    gpio_xor_mask(1u << 12);
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                }
+            }
+
+            int main(void) {
+                gpio_init_mask(1u << 15 | 1u << 12);
+                gpio_set_dir_out_masked(1u << 15 | 1u << 12);
+                xTaskCreate(slow, "slow", 256, NULL, 1, NULL);
+                xTaskCreate(fast, "fast", 256, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Copy the function slow, and change its name, the pin and the delay.
+          - Create it before vTaskStartScheduler, with the name "fast" in quotes.
+        check:
+          - wait: 20
+          - task: slow
+            every: 200
+            for: 900
+          - task: fast
+            every: 50
+            for: 400
+          - pattern: ["green 50", "off 50"]
+            times: 2
+  - id: priorities
+    title: Priorities
+    lesson: |
+      The rule of the scheduler is short: **of all tasks that are ready, the one with the highest priority runs.** At once, even in the middle of another task's line. That is **preemption**.
+
+      A higher number is a higher priority, from 0 to 7 here. Tasks with the same priority take turns, a tick each.
+
+      As in the last module, the task with the shortest period gets the highest number.
+
+      This only works because tasks **wait**. While a task waits in `vTaskDelay`, it is not ready, and the ones below it get their turn. When nobody is ready, the kernel runs a task of its own, `IDLE`, with priority 0.
+    challenges:
+      - id: right-order
+        task: |
+          All three tasks are due every 20 ms. In each round `control` must run **first**, then `filter`, then `logger`. The priorities are the wrong way round. Put them right.
+        bench: []
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static void job(void *arg) {
+              uint32_t us = (uint32_t)arg;
+              TickType_t next = xTaskGetTickCount();
+              while (true) {
+                  busy_wait_us(us);
+                  xTaskDelayUntil(&next, pdMS_TO_TICKS(20));
+              }
+          }
+
+          int main(void) {
+              xTaskCreate(job, "control", 256, (void *)1000, 1, NULL);
+              xTaskCreate(job, "filter", 256, (void *)2000, 2, NULL);
+              xTaskCreate(job, "logger", 256, (void *)5000, 3, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static void job(void *arg) {
+                uint32_t us = (uint32_t)arg;
+                TickType_t next = xTaskGetTickCount();
+                while (true) {
+                    busy_wait_us(us);
+                    xTaskDelayUntil(&next, pdMS_TO_TICKS(20));
+                }
+            }
+
+            int main(void) {
+                xTaskCreate(job, "control", 256, (void *)1000, 3, NULL);
+                xTaskCreate(job, "filter", 256, (void *)2000, 2, NULL);
+                xTaskCreate(job, "logger", 256, (void *)5000, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - The priority is the fifth argument of xTaskCreate. A higher number goes first.
+          - "control: 3, filter: 2, logger: 1."
+        check:
+          - wait: 50
+          - order: [control, filter, logger]
+            for: 200
+          - task: control
+            every: 20
+            for: 200
+  - id: delay-until
+    title: Delays that do not drift
+    lesson: |
+      `vTaskDelay(20)` means 20 ticks *from now*. The time that the work took comes on top, as with `sleep_ms` in a loop. The task's period is too long, and changes with the work.
+
+      `xTaskDelayUntil` works with points in time:
+
+      ```c
+      TickType_t next = xTaskGetTickCount();
+      while (true) {
+          work();
+          xTaskDelayUntil(&next, pdMS_TO_TICKS(20));
+      }
+      ```
+
+      It waits until `next + 20`, and moves `next` on by 20 itself. That is why it wants the *address* of `next`.
+
+      Use `xTaskDelayUntil` for everything periodic, and `vTaskDelay` for a plain pause.
+    challenges:
+      - id: exact-period
+        task: |
+          `sample` should start every **40 ms**. It works for 12 ms and then pauses for 40. Give it an exact period.
+        bench: []
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static void sample(void *arg) {
+              (void)arg;
+              while (true) {
+                  busy_wait_us(12000);
+                  vTaskDelay(pdMS_TO_TICKS(40));
+              }
+          }
+
+          int main(void) {
+              xTaskCreate(sample, "sample", 256, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static void sample(void *arg) {
+                (void)arg;
+                TickType_t next = xTaskGetTickCount();
+                while (true) {
+                    busy_wait_us(12000);
+                    xTaskDelayUntil(&next, pdMS_TO_TICKS(40));
+                }
+            }
+
+            int main(void) {
+                xTaskCreate(sample, "sample", 256, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Before the loop, take the time with xTaskGetTickCount().
+          - "xTaskDelayUntil(&next, pdMS_TO_TICKS(40));"
+        check:
+          - wait: 50
+          - task: sample
+            every: 40
+            for: 400
+  - id: starvation
+    title: States, and a task that starves the others
+    lesson: |
+      A task is always in one of four **states**:
+
+      - **Running**: it has the core. Only one task at a time.
+      - **Ready**: it could run, but a task with a higher or the same priority has the core.
+      - **Blocked**: it waits, for a time or for an event. It costs nothing.
+      - **Suspended**: it was taken out with `vTaskSuspend`, until somebody calls `vTaskResume`.
+
+      A task that waits in a loop of its own, `while (!ready) { }`, is not blocked. For the scheduler it is busy. If it has a high priority, nothing below it ever runs again. The tasks below **starve**.
+
+      So: a task that waits must block.
+    challenges:
+      - id: let-others-run
+        task: |
+          `watch` looks at the button on GP14 and lights the LED on GP15 while it is down. It never blocks, so `worker` never runs. Let `watch` look **every 10 ms** and block in between.
+        bench: &watch
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static void watch(void *arg) {
+              (void)arg;
+              while (true) {
+                  gpio_put(15, !gpio_get(14));
+              }
+          }
+
+          static void worker(void *arg) {
+              (void)arg;
+              while (true) {
+                  printf("work\n");
+                  vTaskDelay(pdMS_TO_TICKS(200));
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+              xTaskCreate(watch, "watch", 256, NULL, 2, NULL);
+              xTaskCreate(worker, "worker", 512, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: *watch
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static void watch(void *arg) {
+                (void)arg;
+                while (true) {
+                    gpio_put(15, !gpio_get(14));
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+            }
+
+            static void worker(void *arg) {
+                (void)arg;
+                while (true) {
+                    printf("work\n");
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                xTaskCreate(watch, "watch", 256, NULL, 2, NULL);
+                xTaskCreate(worker, "worker", 512, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Which of the two loops has no wait in it?
+          - "Add vTaskDelay(pdMS_TO_TICKS(10)); at the end of the loop in watch."
+        check:
+          - wait: 30
+          - task: IDLE
+            share: [80, 100]
+            for: 200
+          - prints: work
+          - prints: work
+          - task: watch
+            every: 10
+            for: 100
+          - press: button
+          - wait: 40
+          - lit: red
+            for: 20
+  - id: stack-size
+    title: How large is a stack
+    lesson: |
+      Each task has its own **stack**, for its local variables and for the calls that it makes. You choose the size when you create the task. It is counted in **words** of 4 bytes, so 256 means 1024 bytes.
+
+      If a task needs more than it has, it writes over whatever lies below. This is a **stack overflow**, and one of the hardest bugs to find, because something else breaks, later. The kernel here checks at every task switch. When it finds an overflow it calls a hook, which stops the program with a message. A bad one can crash the chip before that.
+
+      `printf` needs a lot of stack. A local array needs its full size.
+
+      To choose a size, start generously, let the program do its worst, and ask how much was never touched:
+
+      ```c
+      UBaseType_t left = uxTaskGetStackHighWaterMark(NULL);   // in words
+      ```
+
+      `NULL` means this task. Keep a margin, some 25 %. All stacks come from RAM that nothing else can use, so do not simply give everyone 4000.
+    challenges:
+      - id: enough-room
+        task: |
+          `report` has a buffer of 600 bytes and calls `snprintf`, on a stack of 128 words. It overflows. Give it enough, so that **at least 100 and at most 400 words** stay free. The program prints how many are left.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static void report(void *arg) {
+              (void)arg;
+              char page[600];
+              for (int n = 1;; n++) {
+                  for (int i = 0; i < 30; i++) {
+                      snprintf(page + i * 20, 20, "line %d of page %d", i, n);
+                  }
+                  printf("left %u\n", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                  vTaskDelay(pdMS_TO_TICKS(100));
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              xTaskCreate(report, "report", 128, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static void report(void *arg) {
+                (void)arg;
+                char page[600];
+                for (int n = 1;; n++) {
+                    for (int i = 0; i < 30; i++) {
+                        snprintf(page + i * 20, 20, "line %d of page %d", i, n);
+                    }
+                    printf("left %u\n", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                xTaskCreate(report, "report", 512, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - 600 bytes are 150 words. The calls need room on top of that.
+          - Try 512, and look at what is left.
+        check:
+          - prints: left *
+            between: [100, 400]
+          - prints: left *
+            between: [100, 400]

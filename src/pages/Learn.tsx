@@ -1,11 +1,9 @@
-import { Check } from "lucide-react";
-import { PHASES, type Step } from "../content/schema.ts";
+import { StepList } from "../components/StepList";
+import { PHASES } from "../content/schema.ts";
 import { Link } from "../lib/router";
 import { useTitle } from "../lib/title";
-import { useStore, workOn, type State } from "../state/store";
+import { isDone, useStore } from "../state/store";
 import { MODULES, STEPS } from "./course";
-
-const isDone = (state: State, step: Step) => step.challenges.every((challenge) => workOn(state, `${step.id}/${challenge.id}`).done);
 
 export default function Learn() {
   useTitle("Learn");
@@ -29,16 +27,7 @@ export default function Learn() {
                 <div className="module-body">
                   <h3>{module.number}. {module.title}</h3>
                   <p className="muted small">{module.summary}</p>
-                  <ol className="steplist">
-                    {module.steps.map((step, n) => (
-                      <li key={step.id} className={finished.has(step.id) ? "done" : undefined}>
-                        <Link to={`/learn/${step.id}`}>
-                          <span className="step-check">{finished.has(step.id) ? <Check className="icon" aria-label="Done" /> : n + 1}</span>
-                          <span className="step-title">{step.title}</span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ol>
+                  <StepList steps={module.steps} finished={finished} to="/learn" />
                 </div>
               </div>
             ))}

@@ -1,0 +1,407 @@
+number: 22
+phase: 6
+title: What real time means
+summary: Deadlines, jitter, the worst case, the super-loop and rate-monotonic priorities.
+steps:
+  - id: worst-case
+    title: The worst case counts
+    lesson: |
+      A **real-time** system has to give the right answer at the right time. An answer that comes too late is wrong. The latest moment that is still good is the **deadline**.
+
+      Real time does not mean fast. An airbag has some 15 ms, a heating controller has a minute. Both are real-time systems, because for both there is a "too late".
+
+      - **Hard** real time: a missed deadline is a failure. Brakes, airbags, motor control.
+      - **Soft** real time: a late answer is worth less. Video, a display.
+
+      So the average time of a job says little. What counts is the **worst case**. To find it, you measure many runs and keep the longest:
+
+      ```c
+      uint32_t start = time_us_32();
+      job();
+      uint32_t took = time_us_32() - start;
+      ```
+
+      A measurement finds the worst case that you have *seen*. A worse one may be waiting for an input that you did not try. That is why safety work also counts instructions, and adds a margin.
+    challenges:
+      - id: longest-run
+        task: |
+          `handle(n)` takes a different time for each message. The program measures 200 messages and prints the **average**. Print the **longest** time instead, as `worst 1234 us`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          // The work for one message. How long it takes depends on what is in it.
+          static void handle(int n) {
+              busy_wait_us(100 + n % 7 * 20);
+              if (n == 137) {
+                  busy_wait_us(2000);
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              uint32_t sum = 0;
+
+              for (int n = 0; n < 200; n++) {
+                  uint32_t start = time_us_32();
+                  handle(n);
+                  uint32_t took = time_us_32() - start;
+                  sum += took;
+              }
+              printf("worst %u us\n", sum / 200);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            // The work for one message. How long it takes depends on what is in it.
+            static void handle(int n) {
+                busy_wait_us(100 + n % 7 * 20);
+                if (n == 137) {
+                    busy_wait_us(2000);
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                uint32_t worst = 0;
+
+                for (int n = 0; n < 200; n++) {
+                    uint32_t start = time_us_32();
+                    handle(n);
+                    uint32_t took = time_us_32() - start;
+                    if (took > worst) {
+                        worst = took;
+                    }
+                }
+                printf("worst %u us\n", worst);
+
+                while (true) {
+                }
+            }
+        hints:
+          - Keep a variable for the longest time so far. It starts at 0.
+          - "Replace the sum: if (took > worst) { worst = took; }"
+        check:
+          - prints: worst *
+            between: [2150, 2300]
+  - id: jitter
+    title: Jitter
+    lesson: |
+      A control loop that should run every 10 ms does not run every 10.000 ms. How far the times wander is the **jitter**. A motor controller with much jitter computes with a wrong time step, and hums or swings.
+
+      This loop looks as if it had a period of 10 ms:
+
+      ```c
+      while (true) {
+          job();
+          sleep_ms(10);
+      }
+      ```
+
+      It has not. The period is 10 ms *plus* the time that `job` takes, and that changes. Two things go wrong: the average is off, and the period wanders.
+
+      The cure is to work with **points in time**, not with pauses. Say when the next run is due, and sleep until then:
+
+      ```c
+      absolute_time_t next = get_absolute_time();
+      while (true) {
+          next = delayed_by_ms(next, 10);
+          sleep_until(next);
+          job();
+      }
+      ```
+
+      However long the job takes, the next start is 10 ms after the last one, as long as the job is done by then.
+    challenges:
+      - id: hold-the-beat
+        task: |
+          GP15 goes up at the start of each control step. It should do so every **10 ms**, and never more than 0.1 ms early or late. Channel 1 of the oscilloscope is on it. Give the loop a fixed period.
+        bench: &beat
+          - resistor 330 e25 e29
+          - led green d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - probe scope.1 GP15
+        code: |
+          #include "pico/stdlib.h"
+
+          static void control_step(int n) {
+              gpio_put(15, 1);
+              busy_wait_us(500 + n % 5 * 700);   // sometimes there is more to do
+              gpio_put(15, 0);
+          }
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              for (int n = 0;; n++) {
+                  control_step(n);
+                  sleep_ms(10);
+              }
+          }
+        solution:
+          bench: *beat
+          code: |
+            #include "pico/stdlib.h"
+
+            static void control_step(int n) {
+                gpio_put(15, 1);
+                busy_wait_us(500 + n % 5 * 700);   // sometimes there is more to do
+                gpio_put(15, 0);
+            }
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                absolute_time_t next = get_absolute_time();
+
+                for (int n = 0;; n++) {
+                    next = delayed_by_ms(next, 10);
+                    sleep_until(next);
+                    control_step(n);
+                }
+            }
+        hints:
+          - The pause has to be shorter when the work was longer. Points in time do that for you.
+          - Declare absolute_time_t next before the loop. In the loop, move it on by 10 ms, sleep until it, then work.
+        check:
+          - wait: 30
+          - rhythm: GP15
+            every: 10
+            within: 0.1
+            for: 300
+  - id: super-loop
+    title: The super-loop
+    lesson: |
+      Much firmware has no operating system at all. It is one loop that looks at each job in turn, and runs those that are due. This is a **super-loop**:
+
+      ```c
+      while (true) {
+          uint32_t now = time_us_32() / 1000;
+          if (now - last_control >= 10) {
+              last_control += 10;
+              control();
+          }
+          if (report_is_due) {
+              report();
+          }
+      }
+      ```
+
+      It is simple, and easy to reason about: no job interrupts another. The price is that every job waits for all the others. The worst delay of `control` is the longest time that any other job takes.
+
+      So in a super-loop **every job has to be short**. A long one is cut into pieces, and each round of the loop does one piece. A variable remembers how far it got, which makes the long job a small state machine.
+    challenges:
+      - id: cut-it-up
+        task: |
+          `control` has to run every 10 ms, and may be at most 2 ms late. `report` takes 60 ms in one go, every 300 ms. Do **one line of the report in each round** of the loop, with `report_line(n)` for n from 0 to 59. After the last line, print `report done`.
+        bench: &loop
+          - resistor 330 e25 e29
+          - led green d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - probe scope.1 GP15
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          #define LINES 60
+
+          static void control(void) {
+              gpio_put(15, 1);
+              busy_wait_us(1000);
+              gpio_put(15, 0);
+          }
+
+          // One line of the report takes 1 ms.
+          static void report_line(int n) {
+              (void)n;
+              busy_wait_us(1000);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              uint32_t last_control = time_us_32() / 1000;
+              uint32_t last_report = last_control;
+
+              while (true) {
+                  uint32_t now = time_us_32() / 1000;
+                  if (now - last_control >= 10) {
+                      last_control += 10;
+                      control();
+                  }
+                  if (now - last_report >= 300) {
+                      last_report += 300;
+                      for (int n = 0; n < LINES; n++) {
+                          report_line(n);
+                      }
+                      printf("report done\n");
+                  }
+              }
+          }
+        solution:
+          bench: *loop
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define LINES 60
+
+            static void control(void) {
+                gpio_put(15, 1);
+                busy_wait_us(1000);
+                gpio_put(15, 0);
+            }
+
+            // One line of the report takes 1 ms.
+            static void report_line(int n) {
+                (void)n;
+                busy_wait_us(1000);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                uint32_t last_control = time_us_32() / 1000;
+                uint32_t last_report = last_control;
+                int line = LINES;   // LINES means that no report is under way
+
+                while (true) {
+                    uint32_t now = time_us_32() / 1000;
+                    if (now - last_control >= 10) {
+                        last_control += 10;
+                        control();
+                    }
+                    if (now - last_report >= 300) {
+                        last_report += 300;
+                        line = 0;
+                    }
+                    if (line < LINES) {
+                        report_line(line);
+                        line++;
+                        if (line == LINES) {
+                            printf("report done\n");
+                        }
+                    }
+                }
+            }
+        hints:
+          - A variable line says which line comes next. When the report is due, set it to 0.
+          - "In each round: if line is below LINES, do that line and add 1. When it reaches LINES, print."
+        check:
+          - wait: 30
+          - rhythm: GP15
+            every: 10
+            within: 2.5
+            for: 800
+          - prints: report done
+          - prints: report done
+  - id: rate-monotonic
+    title: Who goes first
+    lesson: |
+      When jobs may interrupt each other, each one gets a **priority**. Which job should have the highest? Not the most important one, as many people think, but the one that comes **most often**. This rule is called **rate-monotonic** scheduling: the shorter the period, the higher the priority. With fixed priorities, and deadlines equal to the periods, no other order does better.
+
+      The **utilisation** is the share of the core's time that the jobs need: the sum of time by period. Above 100 % it cannot work. With this rule, *any* set of jobs works up to about 69 %. Between the two you have to calculate.
+
+      The calculation asks how long a job takes in the worst case, its **response time**. It needs its own time `C`, and in the meantime every job with a higher priority cuts in, again and again:
+
+      > R = C + the sum over all higher jobs of ⌈R / T⌉ × their C
+
+      ⌈ ⌉ means rounded up, and T is the period. R is on both sides, so you start with R = C and repeat until R stays the same. If that R is within the deadline, the job always makes it.
+
+      To round up a division of positive integers, write `(r + t - 1) / t`.
+    challenges:
+      - id: response-time
+        task: |
+          Three jobs are in the table, the highest priority first. `response(i)` should give the worst response time of job `i`. It leaves out the jobs that cut in. Add them, and repeat until the value **stays the same**.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          typedef struct {
+              const char *name;
+              int c;   // the longest time that it runs, in ms
+              int t;   // its period, in ms
+          } job_t;
+
+          static const job_t jobs[] = {
+              {"control", 2, 10},
+              {"filter", 6, 25},
+              {"display", 20, 60},
+          };
+
+          static int response(int i) {
+              int r = jobs[i].c;
+              return r;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              for (int i = 0; i < 3; i++) {
+                  printf("%s %d\n", jobs[i].name, response(i));
+              }
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            typedef struct {
+                const char *name;
+                int c;   // the longest time that it runs, in ms
+                int t;   // its period, in ms
+            } job_t;
+
+            static const job_t jobs[] = {
+                {"control", 2, 10},
+                {"filter", 6, 25},
+                {"display", 20, 60},
+            };
+
+            static int response(int i) {
+                int r = jobs[i].c;
+                while (true) {
+                    int next = jobs[i].c;
+                    for (int k = 0; k < i; k++) {
+                        next += (r + jobs[k].t - 1) / jobs[k].t * jobs[k].c;
+                    }
+                    if (next == r) {
+                        return r;
+                    }
+                    r = next;
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                for (int i = 0; i < 3; i++) {
+                    printf("%s %d\n", jobs[i].name, response(i));
+                }
+
+                while (true) {
+                }
+            }
+        hints:
+          - The jobs with a higher priority are those before i in the table.
+          - In each round, start again from jobs[i].c and add, for each higher job, how often it cuts in times its c.
+          - Stop when the new value equals the old one.
+        check:
+          - prints: control 2
+          - prints: filter 8
+          - prints: display 40

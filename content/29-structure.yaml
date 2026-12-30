@@ -1,0 +1,421 @@
+number: 29
+phase: 8
+title: Structure
+summary: Hardware abstraction, error handling, fixed-point maths and a PID controller.
+steps:
+  - id: hal
+    title: One place that knows the board
+    lesson: |
+      Boards change. The next version has the LED on another pin, or wired the other way round. If pin numbers and levels are spread over the program, each change is a hunt.
+
+      So good firmware has layers:
+
+      - the **application** says what should happen: *the lamp is on*;
+      - the **hardware abstraction layer**, or **HAL**, says how that is done on this board.
+
+      In C a module is a pair of files. The header, `lamp.h`, holds what others may use. The source, `lamp.c`, holds the rest, marked `static` so that nobody outside can reach it:
+
+      ```c
+      // lamp.h
+      void lamp_init(void);
+      void lamp_set(bool on);
+      ```
+
+      The application includes `lamp.h`, and has no pin number in it. For a new board you change one file.
+
+      A sign that a layer is in the right place: the names in its header say nothing about how it works. `lamp_set(true)` is good. `lamp_pin_high()` is not.
+    challenges:
+      - id: new-board
+        task: |
+          On the new board the LED sits between 3V3 and GP15, so it is lit when the pin is **low**. The blink pattern is now upside down. Change **only the HAL**, so that the LED is lit for 50 ms and dark for 150 ms again, and starts dark.
+        bench: &low_side
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire red 3V3 a25
+          - wire yellow GP15 a30
+        code: |
+          #include "pico/stdlib.h"
+
+          // ---- HAL ----
+          static void lamp_set(bool on) {
+              gpio_put(15, on);
+          }
+
+          static void lamp_init(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              lamp_set(false);
+          }
+
+          // ---- Application ----
+          int main(void) {
+              lamp_init();
+              sleep_ms(300);
+
+              while (true) {
+                  lamp_set(true);
+                  sleep_ms(50);
+                  lamp_set(false);
+                  sleep_ms(150);
+              }
+          }
+        solution:
+          bench: *low_side
+          code: |
+            #include "pico/stdlib.h"
+
+            // ---- HAL ----
+            static void lamp_set(bool on) {
+                gpio_put(15, !on);   // the LED is between 3V3 and the pin
+            }
+
+            static void lamp_init(void) {
+                gpio_init(15);
+                lamp_set(false);     // set the level first, so that it does not flash
+                gpio_set_dir(15, GPIO_OUT);
+            }
+
+            // ---- Application ----
+            int main(void) {
+                lamp_init();
+                sleep_ms(300);
+
+                while (true) {
+                    lamp_set(true);
+                    sleep_ms(50);
+                    lamp_set(false);
+                    sleep_ms(150);
+                }
+            }
+        hints:
+          - One function turns "on" into a level.
+          - "gpio_put(15, !on);"
+        check:
+          - wait: 20
+          - dark: red
+            for: 200
+          - pattern: ["red 50", "off 150"]
+            times: 2
+  - id: errors
+    title: Errors are part of the job
+    lesson: |
+      Sensors are unplugged, buses are disturbed, numbers are out of range. A program that ignores this works on the desk and fails in the field.
+
+      In C the usual way is a **status** as the return value, and the result through a pointer:
+
+      ```c
+      typedef enum { OK, ERR_TIMEOUT, ERR_RANGE } status_t;
+
+      status_t sensor_read(int *value);
+      ```
+
+      Then decide, at each level, what to do with an error:
+
+      - **Try again**, but only a limited number of times. A bus error is often gone the second time.
+      - **Pass it on** to the caller, who knows more.
+      - **Go to a safe state** when nothing else helps: switch the heater off, stop the motor.
+
+      What you must not do is carry on with a value that is none. Leave the output alone when there is an error, so that nobody can mistake it for a result.
+    challenges:
+      - id: try-again
+        task: |
+          `sensor_read` sometimes fails. `read_with_retry` should try **up to 3 times**, and return `OK` as soon as one try works. When all three fail, it returns the last error. Expected are `42`, `43`, then `error`, then `44`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          typedef enum { OK, ERR_TIMEOUT } status_t;
+
+          // A sensor on a bad cable. 1 stands for a try that works.
+          static status_t sensor_read(int *value) {
+              static const uint8_t works[] = {1, 0, 0, 1, 0, 0, 0, 1};
+              static uint n;
+              static int next = 42;
+              if (!works[n++ % sizeof works]) {
+                  return ERR_TIMEOUT;
+              }
+              *value = next++;
+              return OK;
+          }
+
+          static status_t read_with_retry(int *value) {
+              return sensor_read(value);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              for (int i = 0; i < 4; i++) {
+                  int value;
+                  if (read_with_retry(&value) == OK) {
+                      printf("%d\n", value);
+                  } else {
+                      printf("error\n");
+                  }
+              }
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define TRIES 3
+
+            typedef enum { OK, ERR_TIMEOUT } status_t;
+
+            // A sensor on a bad cable. 1 stands for a try that works.
+            static status_t sensor_read(int *value) {
+                static const uint8_t works[] = {1, 0, 0, 1, 0, 0, 0, 1};
+                static uint n;
+                static int next = 42;
+                if (!works[n++ % sizeof works]) {
+                    return ERR_TIMEOUT;
+                }
+                *value = next++;
+                return OK;
+            }
+
+            static status_t read_with_retry(int *value) {
+                status_t status = ERR_TIMEOUT;
+                for (int i = 0; i < TRIES && status != OK; i++) {
+                    status = sensor_read(value);
+                }
+                return status;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                for (int i = 0; i < 4; i++) {
+                    int value;
+                    if (read_with_retry(&value) == OK) {
+                        printf("%d\n", value);
+                    } else {
+                        printf("error\n");
+                    }
+                }
+
+                while (true) {
+                }
+            }
+        hints:
+          - A loop with two reasons to end. Three tries are used up, or one has worked.
+          - Keep the status of the last try in a variable, and return it after the loop.
+        check:
+          - prints: "42"
+          - prints: "43"
+          - prints: error
+          - prints: "44"
+          - quiet: 50
+  - id: fixed-point
+    title: Fractions without a floating-point unit
+    lesson: |
+      This core has no hardware for `float`. Each addition or multiplication of a `float` is a function call of many cycles. For control loops and filters there is an older way, **fixed point**: an integer that counts small, equal parts.
+
+      In the format **Q16.16** the unit is 1/65536. The upper 16 bits are the whole part, the lower 16 the fraction:
+
+      ```c
+      typedef int32_t q16_t;
+      #define Q16(x) ((q16_t)((x) * 65536.0 + ((x) >= 0 ? 0.5 : -0.5)))
+
+      q16_t gain = Q16(1.5);     // 98304, worked out by the compiler
+      ```
+
+      Adding and subtracting work as usual. A product of two such numbers has 32 bits of fraction, so it has to be shifted back:
+
+      ```c
+      q16_t product = ((int64_t)a * b) >> 16;
+      ```
+
+      The `(int64_t)` is not decoration. Without it the product is cut off at 32 bits *before* the shift.
+
+      With Q16.16 you can write numbers up to about 32767, in steps of 0.000015. For other ranges, choose another split. Write down in the code which one it is.
+    challenges:
+      - id: q16-multiply
+        task: |
+          `q16_mul` gives nonsense, because its product does not fit into 32 bits. Repair it. The program prints the results in thousandths: `3750`, `-3750` and `150000`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          typedef int32_t q16_t;
+          #define Q16(x) ((q16_t)((x) * 65536.0 + ((x) >= 0 ? 0.5 : -0.5)))
+
+          static q16_t q16_mul(q16_t a, q16_t b) {
+              return a * b >> 16;
+          }
+
+          static int to_thousandths(q16_t value) {
+              return (int)((int64_t)value * 1000 / 65536);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              printf("%d\n", to_thousandths(q16_mul(Q16(1.5), Q16(2.5))));
+              printf("%d\n", to_thousandths(q16_mul(Q16(-1.5), Q16(2.5))));
+              printf("%d\n", to_thousandths(q16_mul(Q16(300), Q16(0.5))));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            typedef int32_t q16_t;
+            #define Q16(x) ((q16_t)((x) * 65536.0 + ((x) >= 0 ? 0.5 : -0.5)))
+
+            static q16_t q16_mul(q16_t a, q16_t b) {
+                return (q16_t)(((int64_t)a * b) >> 16);
+            }
+
+            static int to_thousandths(q16_t value) {
+                return (int)((int64_t)value * 1000 / 65536);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                printf("%d\n", to_thousandths(q16_mul(Q16(1.5), Q16(2.5))));
+                printf("%d\n", to_thousandths(q16_mul(Q16(-1.5), Q16(2.5))));
+                printf("%d\n", to_thousandths(q16_mul(Q16(300), Q16(0.5))));
+
+                while (true) {
+                }
+            }
+        hints:
+          - One of the two factors has to be 64 bits wide before the multiplication.
+          - "((int64_t)a * b) >> 16"
+        check:
+          - prints: "3750"
+          - prints: "-3750"
+          - prints: "150000"
+  - id: pid
+    title: A PID controller
+    lesson: |
+      A controller compares what is with what should be, and acts on the difference, the **error**. The most common one has three parts:
+
+      - **P**, proportional: the further off, the harder it pushes. Alone it always stays a little off, because without an error it does not push at all.
+      - **I**, integral: it adds up the error over time. As long as there is any error left, it pushes more. It removes the rest that P leaves.
+      - **D**, derivative: it looks at how fast things change, and brakes in time. It also makes noise worse, so many controllers do without it.
+
+      ```c
+      integral += error;
+      int output = KP * error + KI * integral + KD * (error - last_error);
+      last_error = error;
+      ```
+
+      Run this with a **fixed period**, or the sums mean something else every time.
+
+      The output has limits, here 0 and 1000. While it is at a limit, the integral must not go on growing. Otherwise it takes a long time to come down again. This growth is called **windup**, and the simplest cure is to stop adding while the output is at its limit.
+
+      Numbers in small units keep the calculation in integers. Here the gains are counted in 1/256.
+
+      On the bench a PWM pin charges a capacitor through a resistor. A second resistor is the load, and pulls the voltage down. The ADC on GP26 reads the voltage. Channel 1 of the scope shows it.
+    challenges:
+      - id: hold-the-voltage
+        task: |
+          The voltage at the capacitor should be **1500 mV**. The controller has only a P part, and stays well below. Add the **I part** with `KI`, and stop the integral at the output's limits. It has to be within 30 mV after a second.
+        bench: &rc
+          - wire yellow GP15 a25
+          - resistor 1000 e25 e29
+          - electrolytic 1e-4 d29 d30
+          - resistor 2200 c29 c33
+          - wire black GND a30
+          - wire black a33 b30
+          - wire green GP26 a29
+          - probe scope.1 b29
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+          #include "hardware/pwm.h"
+
+          #define TARGET_MV 1500
+          #define KP 256   // 1.0, in 1/256
+          #define KI 20
+
+          static int control(int error) {
+              int output = KP * error / 256;
+              if (output < 0) {
+                  output = 0;
+              }
+              if (output > 1000) {
+                  output = 1000;
+              }
+              return output;
+          }
+
+          int main(void) {
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+              gpio_set_function(15, GPIO_FUNC_PWM);
+              pwm_set_wrap(7, 999);
+              pwm_set_enabled(7, true);
+              absolute_time_t next = get_absolute_time();
+
+              while (true) {
+                  int mv = adc_read() * 3300 / 4096;
+                  pwm_set_gpio_level(15, control(TARGET_MV - mv));
+                  next = delayed_by_ms(next, 10);
+                  sleep_until(next);
+              }
+          }
+        solution:
+          bench: *rc
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+            #include "hardware/pwm.h"
+
+            #define TARGET_MV 1500
+            #define KP 256   // 1.0, in 1/256
+            #define KI 20
+
+            static int control(int error) {
+                static int integral;
+                int output = (KP * error + KI * (integral + error)) / 256;
+                if (output < 0) {
+                    output = 0;
+                } else if (output > 1000) {
+                    output = 1000;
+                } else {
+                    integral += error;   // only while the output is within its limits
+                }
+                return output;
+            }
+
+            int main(void) {
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+                gpio_set_function(15, GPIO_FUNC_PWM);
+                pwm_set_wrap(7, 999);
+                pwm_set_enabled(7, true);
+                absolute_time_t next = get_absolute_time();
+
+                while (true) {
+                    int mv = adc_read() * 3300 / 4096;
+                    pwm_set_gpio_level(15, control(TARGET_MV - mv));
+                    next = delayed_by_ms(next, 10);
+                    sleep_until(next);
+                }
+            }
+        hints:
+          - The sum has to survive from one call to the next, so make it static.
+          - "output = (KP * error + KI * (integral + error)) / 256;"
+          - Add the error to the integral only when the output was not cut off.
+        check:
+          - wait: 1000
+          - volts: a29
+            reads: [1.47, 1.53]
+          - wait: 500
+          - volts: a29
+            reads: [1.47, 1.53]

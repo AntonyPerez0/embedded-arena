@@ -1,14 +1,15 @@
 // Judges a challenge by what the hardware does: the current through the LEDs over time, what the console prints, what the meter
-// shows, what goes over the wires, and what motors, servos and buzzers do. It never sees the program's text. Every reason for a failure is for the learner to read.
+// shows, what goes over the wires, which task runs when, and what motors, servos and buzzers do. It never sees the program's text. Every reason for a failure is for the learner to read.
 import { HOLES, adjust, findPoint, isPlaced, nameOf, type Board, type LedColor, type Part } from "../circuit/board.ts";
 import { readState, type Check } from "../content/schema.ts";
 import { decodeUart, digitize } from "../instruments/logic.ts";
 import { measure } from "../instruments/scope.ts";
 import type { Trace } from "../instruments/trace.ts";
 import type { Simulation } from "../emulator/simulation.ts";
+import type { Slice } from "../emulator/tasks.ts";
 
 /** What the grader uses of a `Simulation`. One step is a millisecond. */
-export type Rig = Pick<Simulation, "step" | "press" | "send" | "amps" | "volts" | "readings" | "setBoard" | "probe" | "nanos" | "onSerial" | "onDamage">;
+export type Rig = Pick<Simulation, "step" | "press" | "send" | "amps" | "volts" | "readings" | "setBoard" | "probe" | "nanos" | "schedule" | "onSerial" | "onDamage">;
 /** `reason` says why it did not pass, and is empty when it did. */
 export type Result = { passed: boolean; reason: string };
 
@@ -36,6 +37,10 @@ const WATCH_MS = 100;
 const MIDDLE = 1.65;
 /** A servo's arm may be off by this many degrees. */
 const DEGREES = 4;
+/** A task may start this many ms early or late, or this part of its period if that is more. */
+const TASK_SLACK = 2;
+/** The kernel's own task, which has the core when no other wants it. */
+const IDLE = "IDLE";
 /** A voltage is the mean over this many ms. */
 const VOLTS_MS = 20;
 
@@ -48,6 +53,9 @@ export const fits = (got: number, want: number) => Math.abs(got - want) <= Math.
 
 /** A line fits what is expected when they are the same, or when it starts with what stands before a final "*". */
 const matches = (line: string, want: string) => (want.endsWith("*") ? line.startsWith(want.slice(0, -1)) : line === want);
+
+/** The ms between each of some moments, in ns, and the next. */
+const gaps = (moments: number[]) => moments.slice(1).map((moment, i) => (moment - moments[i]) / 1e6);
 
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 const milliamps = (amps: number) => `${(amps * 1000).toFixed(1)} mA`;
@@ -116,6 +124,15 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
     }
   };
 
+  const lights = ({ lights: color, within }: Extract<Check, { lights: LedColor }>) => {
+    led(color);
+    for (let i = 0; i < within; i++) {
+      step();
+      if (current(color) > LIT_AMPS) return;
+    }
+    fail(`The ${color} LED did not come on within ${within} ms. ${whyDark(color)}`);
+  };
+
   const pattern = ({ pattern, times: rounds }: Extract<Check, { pattern: string[] }>) => {
     const want = pattern.map((text) => readState(text)!);
     const colors = [...new Set(want.flatMap((state) => state.lit))];
@@ -172,18 +189,31 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
     if (count !== want) fail(`The ${color} LED flashed ${times(count)} in ${ms} ms. It should flash ${times(want)}.`);
   };
 
-  const prints = ({ prints: want, between }: Extract<Check, { prints: string }>) => {
+  /** The next line on the console, or null when it does not come within some ms. */
+  const nextLine = (ms: number): string | null => {
     let end = serial.indexOf("\n", read);
-    for (let i = 0; end < 0 && i < PATIENCE; i++) {
+    for (let i = 0; end < 0 && i < ms; i++) {
       step();
       end = serial.indexOf("\n", read);
     }
-    if (end < 0) {
-      const rest = serial.slice(read);
-      fail(rest === "" ? `The program printed nothing more. The check expected the line "${want}".` : `The program printed "${rest}" without ending the line. Put \\n at the end. The check expected "${want}".`);
-    }
+    if (end < 0) return null;
     const line = serial.slice(read, end).trimEnd();
     read = end + 1;
+    return line;
+  };
+
+  const later = ({ later: want, within }: Extract<Check, { later: string }>) => {
+    const end = rig.nanos + within * 1e6;
+    for (let line = nextLine(within); line !== null; line = nextLine((end - rig.nanos) / 1e6)) if (matches(line, want)) return;
+    fail(`The program did not print "${want}" within ${within} ms.`);
+  };
+
+  const prints = ({ prints: want, between }: Extract<Check, { prints: string }>) => {
+    const line = nextLine(PATIENCE);
+    if (line === null) {
+      const rest = serial.slice(read);
+      return fail(rest === "" ? `The program printed nothing more. The check expected the line "${want}".` : `The program printed "${rest}" without ending the line. Put \\n at the end. The check expected "${want}".`);
+    }
     if (!matches(line, want)) fail(`The program printed "${line}". The check expected "${want}".`);
     if (between) {
       const number = Number(/-?\d+(\.\d+)?/.exec(line.slice(want.length - 1))?.[0] ?? fail(`The program printed "${line}". The check expected a number there.`));
@@ -225,6 +255,61 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
     if (first === undefined) return;
     const how = second === undefined ? "it changed" : `there was a pulse of ${second - first < 1e6 ? `${((second - first) / 1000).toFixed(1)} µs` : `${((second - first) / 1e6).toFixed(1)} ms`}`;
     fail(`${point} should keep its level for ${ms} ms, and ${how}. The oscilloscope shows it when it triggers on that edge.`);
+  };
+
+  const longest = ({ longest: point, below, for: ms }: Extract<Check, { longest: string }>) => {
+    const { trace, from, to } = record(point, ms);
+    const [rises, falls] = [true, false].map((rising) => trace.crossings(MIDDLE, rising, from, to));
+    if (rises.length === 0) fail(`${point} never went high in ${ms} ms.`);
+    const most = Math.max(...rises.map((rise) => (falls.find((fall) => fall >= rise) ?? to) - rise)) / 1e6;
+    if (most >= below) fail(`${point} was high for ${most.toFixed(1)} ms at one time. It should always be less than ${below} ms.`);
+  };
+
+  const rhythm = ({ rhythm: point, every, within, for: ms }: Extract<Check, { rhythm: string }>) => {
+    const { trace, from, to } = record(point, ms);
+    const rises = trace.crossings(MIDDLE, true, from, to);
+    if (rises.length < 3) fail(`${point} should go up every ${every} ms. The check saw it go up ${times(rises.length)} in ${ms} ms.`);
+    const worst = gaps(rises).reduce((a, b) => (Math.abs(b - every) > Math.abs(a - every) ? b : a));
+    if (Math.abs(worst - every) > within) fail(`${point} went up ${worst.toFixed(2)} ms after the last time. It should be ${every} ms, and at most ${within} ms more or less.`);
+  };
+
+  /** Which tasks got the core during some ms. The first slice may have begun before. */
+  const schedule = (ms: number): { slices: Slice[]; from: number; to: number } => {
+    const from = rig.nanos;
+    wait(ms);
+    const slices = rig.schedule.filter((_, i, all) => (all[i + 1]?.from ?? Infinity) > from);
+    if (slices.length === 0) fail("No FreeRTOS task runs. Create the tasks, then call vTaskStartScheduler().");
+    return { slices, from, to: rig.nanos };
+  };
+  const ran = (slices: Slice[]) => [...new Set(slices.map(({ task }) => task))].filter((task) => task !== IDLE);
+  /** The learner may have given a task another name, or it never got the core. */
+  const missing = (task: string, slices: Slice[]) => fail(`No task with the name "${task}" ran. ${ran(slices).length === 0 ? "None of your tasks did." : `These did: ${ran(slices).join(", ")}.`}`);
+
+  const every = ({ task, every: period, for: ms }: Extract<Check, { every: number; task: string }>) => {
+    const { slices, from } = schedule(ms);
+    if (!slices.some((slice) => slice.task === task)) missing(task, slices);
+    const starts = slices.filter((slice) => slice.task === task && !slice.resumed && slice.from >= from).map((slice) => slice.from);
+    if (starts.length < 3) fail(`The task "${task}" should start its work every ${period} ms. It started ${times(starts.length)} in ${ms} ms.`);
+    const wrong = gaps(starts).find((gap) => Math.abs(gap - period) > Math.max(TASK_SLACK, period * SHARE));
+    if (wrong !== undefined) fail(`The task "${task}" started its work ${wrong.toFixed(1)} ms after the last time. It should be every ${period} ms.`);
+  };
+
+  const share = ({ task, share: [low, high], for: ms }: Extract<Check, { share: unknown }>) => {
+    const { slices, from, to } = schedule(ms);
+    const time = slices.reduce((sum, slice, i) => (slice.task === task ? sum + (slices[i + 1]?.from ?? to) - Math.max(from, slice.from) : sum), 0);
+    const percent = (100 * time) / (to - from);
+    if (percent < low || percent > high) fail(`The task "${task}" had the core for ${percent.toFixed(0)} % of the time. It should be ${low} to ${high} %.`);
+  };
+
+  const order = ({ order: names, for: ms }: Extract<Check, { order: string[] }>) => {
+    const { slices, from } = schedule(ms);
+    for (const name of names) if (!slices.some(({ task }) => task === name)) missing(name, slices);
+    const starts = slices.filter(({ task, resumed, from: at }) => names.includes(task) && !resumed && at >= from).map(({ task }) => task);
+    if (starts.length < 2 * names.length) fail(`The tasks ${names.join(", ")} should run in turn, again and again. In ${ms} ms they started only ${times(starts.length)} in all.`);
+    for (let i = 1; i < starts.length; i++) {
+      const want = names[(names.indexOf(starts[i - 1]) + 1) % names.length];
+      if (starts[i] !== want) fail(`After the task "${starts[i - 1]}" the check expected "${want}" to start, and "${starts[i]}" did.`);
+    }
   };
 
   const uart = ({ uart: point, baud, says, for: ms }: Extract<Check, { uart: string }>) => {
@@ -300,12 +385,19 @@ export function grade(checks: Check[], board: Board, rig: Rig): Result {
       else if ("send" in check) rig.send(check.send);
       else if ("lit" in check) lit(check);
       else if ("dark" in check) dark(check);
+      else if ("lights" in check) lights(check);
       else if ("pattern" in check) pattern(check);
       else if ("flashes" in check) flashes(check);
       else if ("prints" in check) prints(check);
+      else if ("later" in check) later(check);
       else if ("quiet" in check) quiet(check.quiet);
       else if ("pulses" in check) pulses(check);
       else if ("steady" in check) steady(check);
+      else if ("longest" in check) longest(check);
+      else if ("rhythm" in check) rhythm(check);
+      else if ("order" in check) order(check);
+      else if ("share" in check) share(check);
+      else if ("task" in check) every(check);
       else if ("uart" in check) uart(check);
       else if ("volts" in check) volts(check);
       else if ("peak" in check) peak(check);

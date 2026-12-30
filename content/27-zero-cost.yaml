@@ -1,0 +1,432 @@
+number: 27
+phase: 7
+title: Zero-cost tools
+summary: enum class, std::array, constexpr and templates, and what to avoid and why.
+language: cpp
+steps:
+  - id: enum-class
+    title: Types that catch mistakes
+    lesson: |
+      What you do not use costs nothing, and what you use you could not write better by hand. This is what C++ aims at with its **zero-cost abstractions**. The tools in this module do their work while the program is compiled. The chip never hears of them.
+
+      A plain `enum` is a number in disguise. You can mix it up with other enums, or with any `int`. An **enum class** is a type of its own:
+
+      ```cpp
+      enum class Mode : uint8_t { Off, Slow, Fast };
+
+      Mode mode = Mode::Slow;
+      mode = 2;               // error: 2 is not a Mode
+      ```
+
+      `: uint8_t` fixes its size. To get the number, say so: `static_cast<int>(mode)`.
+
+      **`std::array`** is an array that knows its size and does not turn into a pointer when you pass it on:
+
+      ```cpp
+      #include <array>
+
+      constexpr std::array<int, 3> times{0, 200, 50};
+      for (int t : times) { ... }      // cannot run past the end
+      times.size();                    // 3
+      ```
+
+      It takes exactly the memory of `int times[3]`.
+    challenges:
+      - id: mixed-up
+        task: |
+          `start(speed, direction)` was called with its arguments the wrong way round. With plain enums the compiler said nothing, and the wrong LED blinks at the wrong speed. Change both to **enum class**, and let the compiler show you the call to repair. The green LED should blink with 50 ms on and 50 ms off.
+        bench: &ways
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire green GP12 a35
+          - wire black GND a40
+        code: |
+          #include "pico/stdlib.h"
+
+          enum { SLOW, FAST };
+          enum { LEFT, RIGHT };
+
+          static void start(int speed, int direction) {
+              uint pin = direction == LEFT ? 15 : 12;
+              uint32_t pause = speed == SLOW ? 200 : 50;
+              gpio_init(pin);
+              gpio_set_dir(pin, GPIO_OUT);
+              while (true) {
+                  gpio_xor_mask(1u << pin);
+                  sleep_ms(pause);
+              }
+          }
+
+          int main() {
+              // Fast, to the right. The right LED is the green one.
+              start(RIGHT, SLOW);
+          }
+        solution:
+          bench: *ways
+          code: |
+            #include "pico/stdlib.h"
+
+            enum class Speed { Slow, Fast };
+            enum class Direction { Left, Right };
+
+            static void start(Speed speed, Direction direction) {
+                uint pin = direction == Direction::Left ? 15 : 12;
+                uint32_t pause = speed == Speed::Slow ? 200 : 50;
+                gpio_init(pin);
+                gpio_set_dir(pin, GPIO_OUT);
+                while (true) {
+                    gpio_xor_mask(1u << pin);
+                    sleep_ms(pause);
+                }
+            }
+
+            int main() {
+                // Fast, to the right. The right LED is the green one.
+                start(Speed::Fast, Direction::Right);
+            }
+        hints:
+          - "enum class Speed { Slow, Fast }; and the parameter is then Speed speed."
+          - Inside start, write Direction::Left and Speed::Slow.
+          - The call is start(Speed::Fast, Direction::Right).
+        check:
+          - pattern: ["green 50", "off 50"]
+            times: 3
+          - dark: red
+            for: 50
+  - id: constexpr
+    title: Let the compiler calculate
+    lesson: |
+      A function that is marked `constexpr` can run **while the program is compiled**. Its result goes into flash as a finished table. On the chip nothing is left to calculate, and no RAM is used.
+
+      ```cpp
+      constexpr std::array<uint16_t, 256> make_squares() {
+          std::array<uint16_t, 256> table{};
+          for (size_t i = 0; i < table.size(); i++) {
+              table[i] = i * i;
+          }
+          return table;
+      }
+
+      constexpr auto squares = make_squares();
+      ```
+
+      In C you would write such a table with a script, and one day someone changes the script and forgets the table.
+
+      `constexpr` in front of the *variable* is what forces the calculation to happen at compile time.
+
+      **`static_assert`** checks something at compile time, and costs nothing either:
+
+      ```cpp
+      static_assert(squares[12] == 144);
+      static_assert(sizeof(Packet) == 8, "the protocol needs 8 bytes");
+      ```
+    challenges:
+      - id: table-in-flash
+        task: |
+          The brightness table for a dimmer is calculated at start-up, and lies in RAM. Let the **compiler** make it. The program prints its address, which then starts with `10`, and two of its values.
+        bench: []
+        code: |
+          #include <array>
+          #include <cstdio>
+          #include "pico/stdlib.h"
+
+          // The eye does not see brightness evenly. This makes equal steps look equal.
+          static std::array<uint16_t, 101> make_levels() {
+              std::array<uint16_t, 101> table{};
+              for (size_t i = 0; i < table.size(); i++) {
+                  table[i] = i * i / 10;
+              }
+              return table;
+          }
+
+          static std::array<uint16_t, 101> levels = make_levels();
+
+          int main() {
+              stdio_init_all();
+              printf("table %p\n", static_cast<const void *>(levels.data()));
+              printf("half %u, full %u\n", levels[50], levels[100]);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <array>
+            #include <cstdio>
+            #include "pico/stdlib.h"
+
+            // The eye does not see brightness evenly. This makes equal steps look equal.
+            static constexpr std::array<uint16_t, 101> make_levels() {
+                std::array<uint16_t, 101> table{};
+                for (size_t i = 0; i < table.size(); i++) {
+                    table[i] = i * i / 10;
+                }
+                return table;
+            }
+
+            static constexpr std::array<uint16_t, 101> levels = make_levels();
+            static_assert(levels[100] == 1000);
+
+            int main() {
+                stdio_init_all();
+                printf("table %p\n", static_cast<const void *>(levels.data()));
+                printf("half %u, full %u\n", levels[50], levels[100]);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The function and the variable both need the same word.
+          - "static constexpr std::array<uint16_t, 101> levels = make_levels();"
+        check:
+          - prints: table 10*
+          - prints: half 250, full 1000
+  - id: templates
+    title: Templates
+    lesson: |
+      A ring buffer for bytes and one for readings differ only in the type and the size. In C you copy the code, or work with `void *` and lose the help of the compiler. A **template** is a pattern from which the compiler makes the code for each case:
+
+      ```cpp
+      template <typename T, size_t N>
+      class Ring {
+          std::array<T, N> items_{};
+          ...
+      };
+
+      Ring<uint8_t, 64> received;
+      Ring<Reading, 8> readings;
+      ```
+
+      `T` stands for a type, `N` for a number, and both are fixed when the program is compiled. The size is part of the type, so there is no heap and no check at run time. `static_assert` can also guard what the user of the template chooses.
+
+      The price: each combination makes its own machine code. Ten different sizes are ten copies. Look at the size of the firmware when you use many.
+
+      **`std::optional<T>`** is a useful template from the library. It holds a `T` or nothing, and replaces magic values such as -1:
+
+      ```cpp
+      std::optional<int> value = ring.pop();
+      if (value) {
+          use(*value);
+      }
+      ```
+    challenges:
+      - id: ring-template
+        task: |
+          `IntRing` holds 4 numbers. Make it a **template** `Ring<T, N>`, and give it a `pop()` that returns a `std::optional<T>`: the oldest item, or `std::nullopt` when it is empty. `main` in the comment shows how it is used. Put it in the place of the other one.
+        bench: []
+        code: |
+          #include <array>
+          #include <cstdio>
+          #include <optional>
+          #include "pico/stdlib.h"
+
+          class IntRing {
+          public:
+              bool push(int item) {
+                  if (count_ == 4) {
+                      return false;
+                  }
+                  items_[(first_ + count_) % 4] = item;
+                  count_++;
+                  return true;
+              }
+
+          private:
+              std::array<int, 4> items_{};
+              size_t first_ = 0;
+              size_t count_ = 0;
+          };
+
+          int main() {
+              stdio_init_all();
+              IntRing ring;
+              ring.push(1);
+              printf("pushed\n");
+
+              /*
+              Ring<char, 3> letters;
+              for (char c : {'a', 'b', 'c', 'd'}) {
+                  printf("%s\n", letters.push(c) ? "in" : "full");
+              }
+              while (auto letter = letters.pop()) {
+                  printf("%c\n", *letter);
+              }
+              Ring<float, 8> values;
+              values.push(2.5f);
+              printf("%.1f\n", *values.pop());
+              printf("%s\n", values.pop() ? "something" : "empty");
+              */
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <array>
+            #include <cstdio>
+            #include <optional>
+            #include "pico/stdlib.h"
+
+            template <typename T, size_t N>
+            class Ring {
+            public:
+                bool push(const T &item) {
+                    if (count_ == N) {
+                        return false;
+                    }
+                    items_[(first_ + count_) % N] = item;
+                    count_++;
+                    return true;
+                }
+
+                std::optional<T> pop() {
+                    if (count_ == 0) {
+                        return std::nullopt;
+                    }
+                    T item = items_[first_];
+                    first_ = (first_ + 1) % N;
+                    count_--;
+                    return item;
+                }
+
+            private:
+                std::array<T, N> items_{};
+                size_t first_ = 0;
+                size_t count_ = 0;
+            };
+
+            int main() {
+                stdio_init_all();
+                Ring<char, 3> letters;
+                for (char c : {'a', 'b', 'c', 'd'}) {
+                    printf("%s\n", letters.push(c) ? "in" : "full");
+                }
+                while (auto letter = letters.pop()) {
+                    printf("%c\n", *letter);
+                }
+                Ring<float, 8> values;
+                values.push(2.5f);
+                printf("%.1f\n", *values.pop());
+                printf("%s\n", values.pop() ? "something" : "empty");
+
+                while (true) {
+                }
+            }
+        hints:
+          - "Put template <typename T, size_t N> above class Ring. Write T for int and N for 4."
+          - pop takes the item at first_, moves first_ on by one, modulo N, and counts down.
+          - Return std::nullopt when count_ is 0.
+        check:
+          - prints: in
+          - prints: in
+          - prints: in
+          - prints: full
+          - prints: a
+          - prints: b
+          - prints: c
+          - prints: "2.5"
+          - prints: empty
+  - id: what-to-avoid
+    title: What to avoid, and why
+    lesson: |
+      Not everything in C++ is free. Many teams that build firmware write down what they leave out:
+
+      - **The heap after start-up.** `new`, `std::vector`, `std::string` and `std::function` may take memory from it, and it can run out or break into pieces. Many projects allow it before the main loop and never after. Use `std::array`, or a buffer with a fixed capacity.
+      - **Exceptions.** They need extra tables, and the time from `throw` to `catch` is hard to predict. They are switched off here, as in most firmware. Return a status or a `std::optional`.
+      - **RTTI**, which is `dynamic_cast` and `typeid`. It costs flash, and is switched off too.
+      - **`<iostream>`.** It adds a hundred kilobytes or more. `printf` or a small formatter does the job.
+      - **Global objects with constructors that depend on each other.** In different files their order is not defined.
+
+      **Virtual functions** are fine in moderation. A call costs a few cycles more, and each object holds one more pointer.
+
+      None of this makes C++ unfit. It is a matter of knowing what the compiler makes of a line. When you wonder, look: the debugger's machine code shows it.
+
+      The program below asks the C library with `mallinfo` how many bytes the heap has taken from the RAM.
+    challenges:
+      - id: no-heap
+        task: |
+          `smooth` builds a `std::vector` in every round, and each one takes memory from the heap, several times while it grows. Rewrite it with a **`std::array`**, so that the program prints the same average and `heap 0`.
+        bench: []
+        code: |
+          #include <array>
+          #include <cstdio>
+          #include <malloc.h>
+          #include <vector>
+          #include "pico/stdlib.h"
+
+          static int read_sensor(int n) {
+              return 100 + n % 4;
+          }
+
+          static int smooth(int round) {
+              std::vector<int> samples;
+              for (int i = 0; i < 8; i++) {
+                  samples.push_back(read_sensor(round + i));
+              }
+              int sum = 0;
+              for (int sample : samples) {
+                  sum += sample;
+              }
+              return sum * 10 / static_cast<int>(samples.size());
+          }
+
+          int main() {
+              stdio_init_all();
+              int last = 0;
+              for (int round = 0; round < 50; round++) {
+                  last = smooth(round);
+              }
+              printf("average %d\n", last);
+              printf("heap %u\n", static_cast<unsigned>(mallinfo().arena));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <array>
+            #include <cstdio>
+            #include <malloc.h>
+            #include "pico/stdlib.h"
+
+            static int read_sensor(int n) {
+                return 100 + n % 4;
+            }
+
+            static int smooth(int round) {
+                std::array<int, 8> samples{};
+                for (size_t i = 0; i < samples.size(); i++) {
+                    samples[i] = read_sensor(round + static_cast<int>(i));
+                }
+                int sum = 0;
+                for (int sample : samples) {
+                    sum += sample;
+                }
+                return sum * 10 / static_cast<int>(samples.size());
+            }
+
+            int main() {
+                stdio_init_all();
+                int last = 0;
+                for (int round = 0; round < 50; round++) {
+                    last = smooth(round);
+                }
+                printf("average %d\n", last);
+                printf("heap %u\n", static_cast<unsigned>(mallinfo().arena));
+
+                while (true) {
+                }
+            }
+        hints:
+          - The number of samples is always 8, so it can be part of the type.
+          - An array has all its items from the start. Assign samples[i] instead of push_back.
+        check:
+          - prints: average 1015
+          - prints: heap 0

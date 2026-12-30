@@ -5,6 +5,9 @@ import { clockPio } from "./pio.ts";
 
 const UART_RX_FULL = 1 << 6;
 const HARD_FAULT = 3;
+const WATCHDOG = 0x40058;
+/** What rp2040js has of the watchdog and does not name in its types. */
+type Watchdog = { onWatchdogTrigger: () => void; timer: { enable: boolean }; reason: number; scratchData: Uint32Array };
 const isBreakpoint = (opcode: number) => opcode >> 8 === 0xbe;
 
 /** What made the core take a hard fault. */
@@ -77,7 +80,11 @@ export class Pico {
   /** A fault inside the fault handler locks the core up for good. Everything around it goes on. */
   private isLocked = false;
 
-  constructor(image: Uint8Array) {
+  /** The watchdog ran out, or the program asked it for a reset. Nothing goes on until a new `Pico` takes over from this one. */
+  hasExpired = false;
+
+  /** `before` is the chip that its watchdog has reset: RAM and the watchdog's notes survive that. */
+  constructor(image: Uint8Array, before?: Pico) {
     const { mcu } = this;
     mcu.logger = new Log(LogLevel.Error);
     mcu.loadBootrom(bootromB1);
@@ -88,6 +95,19 @@ export class Pico {
     mcu.core.PC = FLASH;
     this.protect();
     clockPio(mcu);
+    this.watchdog.onWatchdogTrigger = () => {
+      this.hasExpired = true;
+      // rp2040js 1.4.4 would set the same alarm again for this very moment, for ever.
+      this.watchdog.timer.enable = false;
+    };
+    if (!before) return;
+    mcu.sram.set(before.mcu.sram);
+    this.watchdog.reason = before.watchdog.reason;
+    this.watchdog.scratchData.set(before.watchdog.scratchData);
+  }
+
+  private get watchdog(): Watchdog {
+    return this.mcu.peripherals[WATCHDOG] as unknown as Watchdog;
   }
 
   /** Make the core refuse what a real one refuses. rp2040js lets every access through. */
@@ -206,7 +226,7 @@ export class Pico {
     const { clock } = this.sim;
     const { core } = this.mcu;
     const deadline = performance.now() + budgetMs;
-    for (let i = 1; clock.nanos < nanos && !this.halted; i++) {
+    for (let i = 1; clock.nanos < nanos && !this.halted && !this.hasExpired; i++) {
       if (core.waiting || this.isLocked) {
         // rp2040js 1.4.4 only lets NVIC interrupts wake a sleeping core. A real one also wakes for SysTick and PendSV.
         if (!this.isLocked && (core.pendingSystick || core.pendingPendSV) && core.checkForInterrupts()) core.waiting = false;

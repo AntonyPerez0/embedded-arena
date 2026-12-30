@@ -1,0 +1,477 @@
+number: 28
+phase: 7
+title: A driver in C++
+summary: An interface, an implementation for the real chip, and a test double that needs no chip.
+language: cpp
+steps:
+  - id: interface
+    title: The interface comes first
+    lesson: |
+      In this module you build a driver for the temperature sensor TMP102, in the way a team would do it.
+
+      A driver sits between two worlds. *Above* it, the application wants degrees, and does not care about registers. *Below* it, there is a bus. The driver should not care which one: the hardware's I2C, one made with PIO, or none at all in a test.
+
+      So first you write down what the driver needs from a bus, as an **interface**: a class with only **pure virtual** functions, marked `= 0`.
+
+      ```cpp
+      class I2cBus {
+      public:
+          virtual ~I2cBus() = default;
+          // Read registers. False when the chip did not answer.
+          virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+      };
+      ```
+
+      Nobody can make an object of this class. Others **derive** from it and fill in the functions, with `override`, so that the compiler checks the match:
+
+      ```cpp
+      class PicoI2c : public I2cBus {
+      public:
+          bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) override { ... }
+      };
+      ```
+
+      The sensor is at address 0x48. Its pins SDA and SCL are on GP4 and GP5.
+    challenges:
+      - id: real-bus
+        task: |
+          Fill in `PicoI2c::read` for the real bus. Write the number of the register with a **repeated start**, then read `length` bytes. Use the functions that end in `_timeout_us`, with 2000 µs, and return whether both worked. The program then prints the raw bytes, and `no chip` for an address where there is none.
+        bench: &sensor
+          - thermometer a40
+          - wire red 3V3 b40
+          - wire black GND b41
+          - wire yellow GP5 b42
+          - wire blue GP4 b43
+          - resistor 4700 c42 c46
+          - resistor 4700 c43 c47
+          - wire red b46 b47
+          - wire red c40 d46
+        code: |
+          #include <cstdio>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          class I2cBus {
+          public:
+              virtual ~I2cBus() = default;
+              // Read registers. False when the chip did not answer.
+              virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+          };
+
+          class PicoI2c : public I2cBus {
+          public:
+              PicoI2c(i2c_inst_t *i2c, uint sda, uint scl) : i2c_(i2c) {
+                  i2c_init(i2c_, 100 * 1000);
+                  gpio_set_function(sda, GPIO_FUNC_I2C);
+                  gpio_set_function(scl, GPIO_FUNC_I2C);
+              }
+
+              bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) override {
+                  (void)address, (void)reg, (void)data, (void)length;
+                  return true;
+              }
+
+          private:
+              i2c_inst_t *i2c_;
+          };
+
+          static void show(I2cBus &bus, uint8_t address) {
+              uint8_t data[2] = {};
+              if (bus.read(address, 0, data, sizeof data)) {
+                  printf("raw %d\n", data[0]);
+              } else {
+                  printf("no chip\n");
+              }
+          }
+
+          int main() {
+              stdio_init_all();
+              PicoI2c bus(i2c0, 4, 5);
+              show(bus, 0x48);
+              show(bus, 0x4A);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *sensor
+          code: |
+            #include <cstdio>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            class I2cBus {
+            public:
+                virtual ~I2cBus() = default;
+                // Read registers. False when the chip did not answer.
+                virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+            };
+
+            class PicoI2c : public I2cBus {
+            public:
+                PicoI2c(i2c_inst_t *i2c, uint sda, uint scl) : i2c_(i2c) {
+                    i2c_init(i2c_, 100 * 1000);
+                    gpio_set_function(sda, GPIO_FUNC_I2C);
+                    gpio_set_function(scl, GPIO_FUNC_I2C);
+                }
+
+                bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) override {
+                    if (i2c_write_timeout_us(i2c_, address, &reg, 1, true, 2000) != 1) {
+                        return false;
+                    }
+                    return i2c_read_timeout_us(i2c_, address, data, length, false, 2000) == static_cast<int>(length);
+                }
+
+            private:
+                i2c_inst_t *i2c_;
+            };
+
+            static void show(I2cBus &bus, uint8_t address) {
+                uint8_t data[2] = {};
+                if (bus.read(address, 0, data, sizeof data)) {
+                    printf("raw %d\n", data[0]);
+                } else {
+                    printf("no chip\n");
+                }
+            }
+
+            int main() {
+                stdio_init_all();
+                PicoI2c bus(i2c0, 4, 5);
+                show(bus, 0x48);
+                show(bus, 0x4A);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The module about I2C has the same two calls, in C.
+          - i2c_write_timeout_us(i2c_, address, &reg, 1, true, 2000) gives the number of bytes that it wrote. True keeps the bus.
+          - The read must return length. Compare, and return the result.
+        check:
+          - prints: raw *
+            between: [15, 30]
+          - prints: no chip
+  - id: implementation
+    title: The driver itself
+    lesson: |
+      The driver gets the bus from outside, as a reference to the interface, and keeps it. This is called **dependency injection**, a big name for a constructor parameter.
+
+      ```cpp
+      class Tmp102 {
+      public:
+          explicit Tmp102(I2cBus &bus) : bus_(bus) {}
+          std::optional<int> millidegrees();
+      private:
+          I2cBus &bus_;
+      };
+      ```
+
+      The driver does not own the bus. Other drivers use it as well.
+
+      The result is a `std::optional`, because the chip may not answer. A caller cannot take a failure for a temperature by accident.
+
+      From the datasheet: register 0 holds the temperature in two bytes, the high one first. The upper 12 bits are the value, in steps of 0.0625 °C, and it is signed. In thousandths of a degree a step is 62.5, so `raw * 125 / 2`.
+    challenges:
+      - id: degrees-please
+        task: |
+          Write `Tmp102::millidegrees()`: read register 0, put the two bytes together, and return thousandths of a degree, or `std::nullopt` when the bus fails. The program prints the temperature for every `r` that you send. Warm the sensor with a finger to see it rise.
+        bench: *sensor
+        code: |
+          #include <cstdio>
+          #include <optional>
+          #include "pico/stdlib.h"
+          #include "hardware/i2c.h"
+
+          class I2cBus {
+          public:
+              virtual ~I2cBus() = default;
+              virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+          };
+
+          class PicoI2c : public I2cBus {
+          public:
+              PicoI2c(i2c_inst_t *i2c, uint sda, uint scl) : i2c_(i2c) {
+                  i2c_init(i2c_, 100 * 1000);
+                  gpio_set_function(sda, GPIO_FUNC_I2C);
+                  gpio_set_function(scl, GPIO_FUNC_I2C);
+              }
+              bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) override {
+                  return i2c_write_timeout_us(i2c_, address, &reg, 1, true, 2000) == 1 &&
+                         i2c_read_timeout_us(i2c_, address, data, length, false, 2000) == static_cast<int>(length);
+              }
+
+          private:
+              i2c_inst_t *i2c_;
+          };
+
+          class Tmp102 {
+          public:
+              explicit Tmp102(I2cBus &bus) : bus_(bus) {}
+
+              // The temperature in thousandths of a degree, or nothing when the chip does not answer.
+              std::optional<int> millidegrees() {
+                  return std::nullopt;
+              }
+
+          private:
+              static constexpr uint8_t kAddress = 0x48;
+              I2cBus &bus_;
+          };
+
+          int main() {
+              stdio_init_all();
+              PicoI2c bus(i2c0, 4, 5);
+              Tmp102 sensor(bus);
+
+              while (true) {
+                  if (getchar() != 'r') {
+                      continue;
+                  }
+                  if (auto t = sensor.millidegrees()) {
+                      printf("t %d\n", *t);
+                  } else {
+                      printf("sensor failed\n");
+                  }
+              }
+          }
+        solution:
+          bench: *sensor
+          code: |
+            #include <cstdio>
+            #include <optional>
+            #include "pico/stdlib.h"
+            #include "hardware/i2c.h"
+
+            class I2cBus {
+            public:
+                virtual ~I2cBus() = default;
+                virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+            };
+
+            class PicoI2c : public I2cBus {
+            public:
+                PicoI2c(i2c_inst_t *i2c, uint sda, uint scl) : i2c_(i2c) {
+                    i2c_init(i2c_, 100 * 1000);
+                    gpio_set_function(sda, GPIO_FUNC_I2C);
+                    gpio_set_function(scl, GPIO_FUNC_I2C);
+                }
+                bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) override {
+                    return i2c_write_timeout_us(i2c_, address, &reg, 1, true, 2000) == 1 &&
+                           i2c_read_timeout_us(i2c_, address, data, length, false, 2000) == static_cast<int>(length);
+                }
+
+            private:
+                i2c_inst_t *i2c_;
+            };
+
+            class Tmp102 {
+            public:
+                explicit Tmp102(I2cBus &bus) : bus_(bus) {}
+
+                // The temperature in thousandths of a degree, or nothing when the chip does not answer.
+                std::optional<int> millidegrees() {
+                    uint8_t data[2];
+                    if (!bus_.read(kAddress, 0, data, sizeof data)) {
+                        return std::nullopt;
+                    }
+                    int16_t raw = static_cast<int16_t>(data[0] << 8 | data[1]);
+                    return (raw >> 4) * 125 / 2;
+                }
+
+            private:
+                static constexpr uint8_t kAddress = 0x48;
+                I2cBus &bus_;
+            };
+
+            int main() {
+                stdio_init_all();
+                PicoI2c bus(i2c0, 4, 5);
+                Tmp102 sensor(bus);
+
+                while (true) {
+                    if (getchar() != 'r') {
+                        continue;
+                    }
+                    if (auto t = sensor.millidegrees()) {
+                        printf("t %d\n", *t);
+                    } else {
+                        printf("sensor failed\n");
+                    }
+                }
+            }
+        hints:
+          - bus_.read(kAddress, 0, data, sizeof data) fills an array of two bytes.
+          - Put the bytes into an int16_t, so that the sign is right, then shift right by 4.
+          - "return (raw >> 4) * 125 / 2;"
+        check:
+          - wait: 20
+          - send: r
+          - prints: t *
+            between: [15000, 23000]
+          - press: thermometer
+          - wait: 3500
+          - send: r
+          - prints: t *
+            between: [24000, 33000]
+  - id: test-double
+    title: A test double
+    lesson: |
+      Your sensor will not show -25 °C on the desk, and it will not fail when you ask it to. But the driver has to handle both. A **test double** stands in for the real thing:
+
+      - a **stub** gives fixed answers;
+      - a **fake** is a simple working version, such as a memory instead of a flash chip;
+      - a **mock** also notes how it was used, and complains when it was used wrongly.
+
+      Because the driver only knows the interface, you can hand it any of them:
+
+      ```cpp
+      class FakeBus : public I2cBus {
+      public:
+          std::array<uint8_t, 2> answer{};
+          bool works = true;
+          bool read(uint8_t, uint8_t, uint8_t *data, size_t length) override { ... }
+      };
+      ```
+
+      Such a test also runs on your computer, without any board, in a millisecond. That is where most of the tests of good firmware run.
+
+      A good set of tests has a normal case, the **boundaries**, and the failures.
+    challenges:
+      - id: cold-and-broken
+        task: |
+          A colleague wrote this driver. It works at room temperature. Finish `FakeBus::read`: copy `answer` into `data`, and return `works`. The tests then show **two mistakes** in the driver. Repair them, until all four lines say `ok`.
+        bench: []
+        code: |
+          #include <algorithm>
+          #include <array>
+          #include <cstdio>
+          #include <optional>
+          #include "pico/stdlib.h"
+
+          class I2cBus {
+          public:
+              virtual ~I2cBus() = default;
+              virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+          };
+
+          class Tmp102 {
+          public:
+              explicit Tmp102(I2cBus &bus) : bus_(bus) {}
+
+              std::optional<int> millidegrees() {
+                  uint8_t data[2] = {};
+                  bus_.read(0x48, 0, data, sizeof data);
+                  int raw = data[0] << 8 | data[1];
+                  return (raw >> 4) * 125 / 2;
+              }
+
+          private:
+              I2cBus &bus_;
+          };
+
+          class FakeBus : public I2cBus {
+          public:
+              std::array<uint8_t, 2> answer{};
+              bool works = true;
+
+              bool read(uint8_t, uint8_t, uint8_t *data, size_t length) override {
+                  (void)data, (void)length;
+                  return false;
+              }
+          };
+
+          static void expect(const char *what, std::optional<int> got, std::optional<int> want) {
+              printf("%s %s\n", what, got == want ? "ok" : "WRONG");
+          }
+
+          int main() {
+              stdio_init_all();
+              FakeBus bus;
+              Tmp102 sensor(bus);
+
+              bus.answer = {0x19, 0x00};
+              expect("warm", sensor.millidegrees(), 25000);
+              bus.answer = {0x00, 0x00};
+              expect("zero", sensor.millidegrees(), 0);
+              bus.answer = {0xE7, 0x00};
+              expect("cold", sensor.millidegrees(), -25000);
+              bus.works = false;
+              expect("no answer", sensor.millidegrees(), std::nullopt);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <algorithm>
+            #include <array>
+            #include <cstdio>
+            #include <optional>
+            #include "pico/stdlib.h"
+
+            class I2cBus {
+            public:
+                virtual ~I2cBus() = default;
+                virtual bool read(uint8_t address, uint8_t reg, uint8_t *data, size_t length) = 0;
+            };
+
+            class Tmp102 {
+            public:
+                explicit Tmp102(I2cBus &bus) : bus_(bus) {}
+
+                std::optional<int> millidegrees() {
+                    uint8_t data[2] = {};
+                    if (!bus_.read(0x48, 0, data, sizeof data)) {
+                        return std::nullopt;
+                    }
+                    int16_t raw = static_cast<int16_t>(data[0] << 8 | data[1]);
+                    return (raw >> 4) * 125 / 2;
+                }
+
+            private:
+                I2cBus &bus_;
+            };
+
+            class FakeBus : public I2cBus {
+            public:
+                std::array<uint8_t, 2> answer{};
+                bool works = true;
+
+                bool read(uint8_t, uint8_t, uint8_t *data, size_t length) override {
+                    std::copy_n(answer.begin(), std::min(length, answer.size()), data);
+                    return works;
+                }
+            };
+
+            static void expect(const char *what, std::optional<int> got, std::optional<int> want) {
+                printf("%s %s\n", what, got == want ? "ok" : "WRONG");
+            }
+
+            int main() {
+                stdio_init_all();
+                FakeBus bus;
+                Tmp102 sensor(bus);
+
+                bus.answer = {0x19, 0x00};
+                expect("warm", sensor.millidegrees(), 25000);
+                bus.answer = {0x00, 0x00};
+                expect("zero", sensor.millidegrees(), 0);
+                bus.answer = {0xE7, 0x00};
+                expect("cold", sensor.millidegrees(), -25000);
+                bus.works = false;
+                expect("no answer", sensor.millidegrees(), std::nullopt);
+
+                while (true) {
+                }
+            }
+        hints:
+          - std::copy_n(answer.begin(), length, data) copies the bytes.
+          - The driver throws the result of read away. Return std::nullopt when it is false.
+          - The number is negative when its top bit is set, but an int has room to spare above it. Which type has exactly 16 bits?
+        check:
+          - prints: warm ok
+          - prints: zero ok
+          - prints: cold ok
+          - prints: no answer ok

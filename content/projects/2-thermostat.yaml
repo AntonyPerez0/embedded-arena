@@ -1,0 +1,419 @@
+id: thermostat
+title: Thermostat
+summary: A fan that comes on when it gets warm, and does not chatter. You need an I2C sensor, a motor with its MOSFET, hysteresis and a knob for the target.
+start:
+  bench:
+    - thermometer a28
+  code: |
+    #include <stdio.h>
+    #include "pico/stdlib.h"
+    #include "hardware/i2c.h"
+
+    #define SENSOR 0x48
+    #define SDA 4
+    #define SCL 5
+
+    int main(void) {
+        stdio_init_all();
+
+        while (true) {
+            if (getchar_timeout_us(0) == '?') {
+                printf("temp %.1f C\n", 0.0);
+            }
+            sleep_ms(10);
+        }
+    }
+milestones:
+  - id: thermostat-read
+    title: Read the temperature
+    lesson: |
+      Every controller begins with a measurement that you can trust. The sensor is a TMP102 on the I2C bus, as in the module about I2C.
+
+      Its four pins are in rows 28 to 31: VCC, GND, SCL and SDA. Both bus lines need a pull-up resistor to 3.3 V, 4.7 kΩ each.
+
+      Register 0 holds two bytes, the high one first. The upper 12 bits are the temperature in steps of 0.0625 °C.
+
+      Write a function that returns whether it worked, and gives the temperature through a pointer. In a later milestone it matters what the fan does when the sensor fails.
+
+      The program answers a `?` on the console with one line. That is handy for you and for the check: `getchar_timeout_us(0)` looks whether a character is there, and does not wait.
+    task: |
+      Wire the sensor: **VCC** to 3V3, **GND** to GND, **SCL** to GP5, **SDA** to GP4, and a **4.7 kΩ** pull-up on each bus line. Read the temperature every time that a `?` comes, and print it as `temp 21.5 C`.
+    solution:
+      bench: &sensor
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+
+        #define SENSOR 0x48
+        #define SDA 4
+        #define SCL 5
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(SDA, GPIO_FUNC_I2C);
+            gpio_set_function(SCL, GPIO_FUNC_I2C);
+
+            while (true) {
+                int tenths;
+                bool works = read_temperature(&tenths);
+                if (getchar_timeout_us(0) == '?') {
+                    if (works) {
+                        printf("temp %.1f C\n", tenths / 10.0);
+                    } else {
+                        printf("no sensor\n");
+                    }
+                }
+                sleep_ms(10);
+            }
+        }
+    hints:
+      - The step "Read the sensor" in module 16 has the circuit and most of the code.
+      - A pull-up goes from its bus line to 3.3 V, not to GND.
+      - In tenths of a degree a step is 10 / 16.
+    check:
+      - wait: 50
+      - send: "?"
+      - prints: temp *
+        between: [15, 24]
+      - press: thermometer
+      - wait: 4000
+      - send: "?"
+      - prints: temp *
+        between: [25, 33]
+  - id: thermostat-fan
+    title: Switch the fan
+    lesson: |
+      The fan is a DC motor. As you know from the module about loads, it needs a MOSFET, a flyback diode and its own supply, and the grounds have to be joined.
+
+      The simplest rule for a thermostat is one threshold:
+
+      ```c
+      fan_set(tenths > 270);
+      ```
+
+      Ask the sensor a few times a second. A room does not change faster than that.
+
+      What if the sensor fails? Decide what is **safe**. A fan that runs for nothing costs a little power. One that stands still can cost the device that it cools. So here the safe state is *on*.
+    task: |
+      Add the **fan**: a MOSFET in rows 40 to 42 with its gate on GP15, the motor between 5 V from the bench supply and the drain, and a 1N4007 across it. Let the fan run while it is warmer than **27.0 °C**, or when the sensor fails. Warm the sensor with your finger to try it.
+    solution:
+      bench: &fan
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+        - mosfet e40
+        - motor e45 e46
+        - diode 1N4007 d46 d45
+        - supply 5 1 a45 GND
+        - wire orange GP15 a40
+        - wire black GND a42
+        - wire green a41 a46
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+
+        #define SENSOR 0x48
+        #define SDA 4
+        #define SCL 5
+        #define FAN 15
+        #define LIMIT 270   // tenths of a degree
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(FAN);
+            gpio_set_dir(FAN, GPIO_OUT);
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(SDA, GPIO_FUNC_I2C);
+            gpio_set_function(SCL, GPIO_FUNC_I2C);
+
+            while (true) {
+                int tenths;
+                bool works = read_temperature(&tenths);
+                gpio_put(FAN, !works || tenths > LIMIT);   // without a sensor the fan runs
+                if (getchar_timeout_us(0) == '?') {
+                    if (works) {
+                        printf("temp %.1f C\n", tenths / 10.0);
+                    } else {
+                        printf("no sensor\n");
+                    }
+                }
+                sleep_ms(10);
+            }
+        }
+    hints:
+      - The circuit of the fan is the one from the step about the flyback diode.
+      - 27.0 degrees are 270 tenths.
+    check:
+      - wait: 300
+      - motor: [0, 1]
+      - press: thermometer
+      - wait: 6000
+      - motor: [100, 250]
+      - peak: a46
+        below: 10
+        for: 100
+      - release: thermometer
+      - wait: 9000
+      - motor: [0, 5]
+  - id: thermostat-hysteresis
+    title: Hysteresis
+    lesson: |
+      Around one threshold a thermostat **chatters**. At 27.0 the fan starts, a breath of air later it is 26.9 and it stops, then it starts again. That wears out relays and motors, and drives people mad.
+
+      The cure is **two thresholds**. The fan starts above the upper one, and stops only below the lower one. In between it stays as it is:
+
+      ```c
+      if (tenths > 270) {
+          fan = true;
+      } else if (tenths < 250) {
+          fan = false;
+      }
+      ```
+
+      What the output does now depends on where it comes from. This is called **hysteresis**. You have met it in the night light, and the Schmitt trigger in each input pin works in the same way.
+
+      The distance between the thresholds is a choice. A wide one switches rarely, and lets the temperature wander more.
+    task: |
+      Let the fan start above **27.0 °C** and stop below **25.0 °C**. In between it stays as it is.
+    solution:
+      bench: *fan
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+
+        #define SENSOR 0x48
+        #define SDA 4
+        #define SCL 5
+        #define FAN 15
+        #define START 270   // tenths of a degree
+        #define STOP 250
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(FAN);
+            gpio_set_dir(FAN, GPIO_OUT);
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(SDA, GPIO_FUNC_I2C);
+            gpio_set_function(SCL, GPIO_FUNC_I2C);
+            bool fan = false;
+
+            while (true) {
+                int tenths;
+                bool works = read_temperature(&tenths);
+                if (!works || tenths > START) {
+                    fan = true;                        // without a sensor the fan runs
+                } else if (tenths < STOP) {
+                    fan = false;
+                }
+                gpio_put(FAN, fan);
+                if (getchar_timeout_us(0) == '?') {
+                    if (works) {
+                        printf("temp %.1f C\n", tenths / 10.0);
+                    } else {
+                        printf("no sensor\n");
+                    }
+                }
+                sleep_ms(10);
+            }
+        }
+    hints:
+      - The program has to remember whether the fan runs. A bool before the loop does that.
+      - Between the two limits, neither of the two ifs changes it.
+    check:
+      - wait: 300
+      - motor: [0, 1]
+      - press: thermometer
+      - wait: 6000
+      - motor: [100, 250]
+      - release: thermometer
+      - wait: 2800
+      - motor: [100, 250]
+      - send: "?"
+      - prints: temp *
+        between: [25.1, 27]
+      - wait: 7500
+      - motor: [0, 5]
+  - id: thermostat-target
+    title: A knob for the target
+    lesson: |
+      Nobody wants to compile a program to make it cooler. A knob should set the target.
+
+      The potentiometer goes between 3.3 V and GND, with its wiper on an ADC pin. Turn the reading into a target from 20 to 30 °C:
+
+      ```c
+      int target = 200 + adc_read() * 100 / 4095;   // tenths
+      ```
+
+      The fan then starts 1 °C above the target and stops 1 °C below it. The hysteresis moves along with the knob.
+
+      A control should also show what it is doing. So print the target next to the temperature.
+    task: |
+      Add the **potentiometer** in rows 55 to 57, with its wiper on GP26. It sets the target from **20 °C** at its left end to **30 °C** at its right end. The fan starts **1 °C above** the target and stops **1 °C below** it. A `?` prints a second line, `target 25.0 C`.
+    solution:
+      bench:
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+        - mosfet e40
+        - motor e45 e46
+        - diode 1N4007 d46 d45
+        - supply 5 1 a45 GND
+        - wire orange GP15 a40
+        - wire black GND a42
+        - wire green a41 a46
+        - pot e55
+        - wire black GND a55
+        - wire white GP26 a56
+        - wire red 3V3 a57
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+        #include "hardware/i2c.h"
+
+        #define SENSOR 0x48
+        #define SDA 4
+        #define SCL 5
+        #define FAN 15
+        #define KNOB 26
+        #define BAND 10   // tenths of a degree above and below the target
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_init(FAN);
+            gpio_set_dir(FAN, GPIO_OUT);
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(SDA, GPIO_FUNC_I2C);
+            gpio_set_function(SCL, GPIO_FUNC_I2C);
+            adc_init();
+            adc_gpio_init(KNOB);
+            adc_select_input(0);
+            bool fan = false;
+
+            while (true) {
+                int target = 200 + adc_read() * 100 / 4095;
+                int tenths;
+                bool works = read_temperature(&tenths);
+                if (!works || tenths > target + BAND) {
+                    fan = true;                        // without a sensor the fan runs
+                } else if (tenths < target - BAND) {
+                    fan = false;
+                }
+                gpio_put(FAN, fan);
+                if (getchar_timeout_us(0) == '?') {
+                    if (works) {
+                        printf("temp %.1f C\n", tenths / 10.0);
+                    } else {
+                        printf("no sensor\n");
+                    }
+                    printf("target %.1f C\n", target / 10.0);
+                }
+                sleep_ms(10);
+            }
+        }
+    hints:
+      - The knob's outer legs go to GND on the left and 3V3 on the right, so that turning right gives more.
+      - Read the knob in each round, and compare with target + 10 and target - 10.
+    check:
+      - turn: 1
+      - wait: 300
+      - send: "?"
+      - prints: temp *
+      - prints: target *
+        between: [29.8, 30]
+      - motor: [0, 1]
+      - press: thermometer
+      - wait: 4500
+      - motor: [0, 1]
+      - turn: 0.5
+      - wait: 1000
+      - motor: [80, 250]
+      - send: "?"
+      - prints: temp *
+      - prints: target *
+        between: [24.8, 25.2]
+      - turn: 1
+      - wait: 200
+      - turn: 0
+      - wait: 200
+      - send: "?"
+      - prints: temp *
+      - prints: target *
+        between: [20, 20.2]

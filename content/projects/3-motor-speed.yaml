@@ -1,0 +1,555 @@
+id: motor-speed-controller
+title: Motor speed controller
+summary: A motor that holds its speed, also when you hold on to its shaft. You need PWM, a way to measure speed without a sensor, and a PID controller.
+start:
+  bench: []
+  code: |
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include "pico/stdlib.h"
+
+    #define MOTOR 15
+
+    int main(void) {
+        stdio_init_all();
+
+        while (true) {
+        }
+    }
+milestones:
+  - id: motor-drive
+    title: Drive the motor
+    lesson: |
+      First the muscle. The motor gets its 5 V from the bench supply, a MOSFET switches it, and a flyback diode takes care of the current when the MOSFET opens. PWM sets how much of the time it is driven.
+
+      The commands come as lines on the console: a number, then Enter. A line arrives one character after the other, so the program has to collect them. It must not wait for them, because later on it has to control the motor at the same time.
+
+      `getchar_timeout_us(0)` gives the next character, or `PICO_ERROR_TIMEOUT` when there is none. Put the characters into an array until the end of the line comes, then close the text with `'\0'`. `atoi` turns it into a number. Keep an eye on the length of the array.
+    task: |
+      Build the drive: a **MOSFET** in rows 40 to 42 with its gate on GP15, the **motor** in rows 45 and 46 between 5 V from the bench supply and the drain, and a **1N4007** across it. Use PWM with 1000 steps at 1 kHz. A line with a number from 0 to 100 sets the drive in percent. Answer with `drive 40 %`, and limit the number to that range.
+    solution:
+      bench:
+        - mosfet e40
+        - motor e45 e46
+        - diode 1N4007 d46 d45
+        - supply 5 1 a45 GND
+        - wire yellow GP15 a40
+        - wire black GND a42
+        - wire blue a41 a46
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+        #include "hardware/pwm.h"
+
+        #define MOTOR 15
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static void drive(int permille) {
+            pwm_set_gpio_level(MOTOR, permille);
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_set_function(MOTOR, GPIO_FUNC_PWM);
+            uint slice = pwm_gpio_to_slice_num(MOTOR);
+            pwm_set_clkdiv(slice, 24);
+            pwm_set_wrap(slice, 999);
+            pwm_set_enabled(slice, true);
+            char line[16];
+
+            while (true) {
+                if (read_line(line, sizeof line)) {
+                    int percent = atoi(line);
+                    if (percent < 0) {
+                        percent = 0;
+                    }
+                    if (percent > 100) {
+                        percent = 100;
+                    }
+                    drive(percent * 10);
+                    printf("drive %d %%\n", percent);
+                }
+                sleep_ms(1);
+            }
+        }
+    hints:
+      - The circuit is the one from the last step of module 14.
+      - "24 MHz / 24 / 1000 steps = 1 kHz, so the divider is 24 and the wrap 999."
+      - Write a function read_line that takes what is there and says whether the line is complete.
+    check:
+      - wait: 20
+      - send: "40\n"
+      - prints: drive 40 %
+      - wait: 20
+      - pulses: GP15
+        hertz: 1000
+        duty: 40
+      - wait: 400
+      - motor: [30, 130]
+      - peak: a46
+        below: 10
+        for: 20
+      - send: "250\n"
+      - prints: drive 100 %
+      - wait: 800
+      - motor: [150, 200]
+      - send: "0\n"
+      - prints: drive 0 %
+      - wait: 3000
+      - motor: [0, 5]
+  - id: motor-measure
+    title: Measure without a sensor
+    lesson: |
+      A controller has to know the speed. This motor has no sensor, but it does not need one. **A motor is also a generator.** While it turns it makes a voltage that is proportional to its speed, the **back-EMF**. This one makes 25 mV for each turn a second.
+
+      You can only see that voltage while the motor is not driven. So stop the PWM for a moment, wait until the current has died away, and measure. Then drive on. The shaft hardly notices.
+
+      Where to measure? One end of the motor is at 5 V. The other is at the drain. With the MOSFET open, the drain is at 5 V *minus* the back-EMF: 5 V when the motor stands still, and near 0.5 V at full speed.
+
+      5 V would destroy the ADC's pin. Two equal resistors halve it, and the program doubles what it reads.
+
+      Channel 1 of the scope is on the drain. With 5 ms per division you see the pulses, and the short step in which the program measures.
+    task: |
+      Add the **divider**: 10 kΩ from the drain in row 41 to row 36, 10 kΩ from row 36 to row 32 and on to GND, and row 36 to **GP26**. Every 20 ms, stop the drive for 2.5 ms, measure, and go on. A line with `?` prints the speed in turns a second, as `speed 120`.
+    solution:
+      bench:
+        - mosfet e40
+        - motor e45 e46
+        - diode 1N4007 d46 d45
+        - supply 5 1 a45 GND
+        - wire yellow GP15 a40
+        - wire black GND a42
+        - wire blue a41 a46
+        - resistor 10000 c41 c36
+        - resistor 10000 d36 d32
+        - wire green GP26 a36
+        - wire black GND a32
+        - probe scope.1 b46
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+        #include "hardware/pwm.h"
+
+        #define MOTOR 15
+        #define SENSE 26
+        #define SUPPLY_MV 5000
+        #define MV_PER_TURN 25   // what the motor makes at one turn a second
+        #define PERIOD_MS 20
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static int limit(int value, int low, int high) {
+            return value < low ? low : value > high ? high : value;
+        }
+
+        static void drive(int permille) {
+            pwm_set_gpio_level(MOTOR, permille);
+        }
+
+        // Turns a second, from the voltage that the motor makes while it is not driven. Takes 2.5 ms.
+        static int measure_speed(void) {
+            drive(0);
+            sleep_us(2500);   // the pulse under way ends, and the current dies away
+            int sum = 0;
+            for (int i = 0; i < 8; i++) {
+                sum += adc_read();
+            }
+            int drain_mv = 2 * (sum / 8 * 3300 / 4096);   // the divider halves it
+            int emf_mv = SUPPLY_MV - drain_mv;
+            return emf_mv > 0 ? emf_mv / MV_PER_TURN : 0;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_set_function(MOTOR, GPIO_FUNC_PWM);
+            uint slice = pwm_gpio_to_slice_num(MOTOR);
+            pwm_set_clkdiv(slice, 24);
+            pwm_set_wrap(slice, 999);
+            pwm_set_enabled(slice, true);
+            adc_init();
+            adc_gpio_init(SENSE);
+            adc_select_input(0);
+            char line[16];
+            int output = 0;
+            absolute_time_t next = get_absolute_time();
+
+            while (true) {
+                int speed = measure_speed();
+                drive(output);
+                if (read_line(line, sizeof line)) {
+                    if (line[0] == '?') {
+                        printf("speed %d\n", speed);
+                    } else {
+                        output = limit(atoi(line), 0, 100) * 10;
+                        printf("drive %d %%\n", output / 10);
+                    }
+                }
+                next = delayed_by_ms(next, PERIOD_MS);
+                sleep_until(next);
+            }
+        }
+    hints:
+      - The full level of the ADC, 4096, is 3300 mV. Double it for the divider, and take it away from 5000.
+      - The order is drive(0), sleep_us(2500), read some samples, drive(output).
+      - Take the mean of 8 samples.
+    check:
+      - wait: 50
+      - send: "?\n"
+      - prints: speed *
+        between: [-1, 3]
+      - send: "100\n"
+      - prints: drive 100 %
+      - wait: 1200
+      - send: "?\n"
+      - prints: speed *
+        between: [130, 185]
+      - motor: [130, 185]
+      - send: "50\n"
+      - prints: drive 50 %
+      - wait: 2500
+      - send: "?\n"
+      - prints: speed *
+        between: [60, 150]
+      - motor: [60, 150]
+      - volts: a36
+        reads: [0, 3.3]
+  - id: motor-feedback
+    title: Close the loop
+    lesson: |
+      Now the number on the console is no longer a drive but a **target**, in turns a second. The program compares it with the measured speed, and drives harder the more is missing:
+
+      ```c
+      output = KP * (target - speed);
+      ```
+
+      This is the **P** part of a controller. Because the output acts on the speed, and the speed on the output, it is called a **closed loop**.
+
+      `KP` is the **gain**. If it is small, the motor stays far below its target. If it is large, it comes closer, but every small error in the measurement shakes the drive, and in the end it swings.
+
+      With P alone some error always remains. The motor needs some drive to hold its speed, and with an error of 0 it would get none. Look at how much is missing. The next milestone takes care of it.
+    task: |
+      Take the number as a **target speed** from 0 to 150, and answer with `target 100`. In every period, set the drive to `KP` times the missing speed, limited to 0 to 999, with a `KP` of **10**. At a target of 100 the motor should reach at least 55 turns a second.
+    solution:
+      bench:
+        - mosfet e40
+        - motor e45 e46
+        - diode 1N4007 d46 d45
+        - supply 5 1 a45 GND
+        - wire yellow GP15 a40
+        - wire black GND a42
+        - wire blue a41 a46
+        - resistor 10000 c41 c36
+        - resistor 10000 d36 d32
+        - wire green GP26 a36
+        - wire black GND a32
+        - probe scope.1 b46
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+        #include "hardware/pwm.h"
+
+        #define MOTOR 15
+        #define SENSE 26
+        #define SUPPLY_MV 5000
+        #define MV_PER_TURN 25   // what the motor makes at one turn a second
+        #define PERIOD_MS 20
+        #define KP 10            // thousandths for each turn a second that is missing
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static int limit(int value, int low, int high) {
+            return value < low ? low : value > high ? high : value;
+        }
+
+        static void drive(int permille) {
+            pwm_set_gpio_level(MOTOR, permille);
+        }
+
+        // Turns a second, from the voltage that the motor makes while it is not driven. Takes 2.5 ms.
+        static int measure_speed(void) {
+            drive(0);
+            sleep_us(2500);   // the pulse under way ends, and the current dies away
+            int sum = 0;
+            for (int i = 0; i < 8; i++) {
+                sum += adc_read();
+            }
+            int drain_mv = 2 * (sum / 8 * 3300 / 4096);   // the divider halves it
+            int emf_mv = SUPPLY_MV - drain_mv;
+            return emf_mv > 0 ? emf_mv / MV_PER_TURN : 0;
+        }
+
+        // The part of the time that the motor is driven, in thousandths.
+        static int control(int target, int speed) {
+            return limit(KP * (target - speed), 0, 999);
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_set_function(MOTOR, GPIO_FUNC_PWM);
+            uint slice = pwm_gpio_to_slice_num(MOTOR);
+            pwm_set_clkdiv(slice, 24);
+            pwm_set_wrap(slice, 999);
+            pwm_set_enabled(slice, true);
+            adc_init();
+            adc_gpio_init(SENSE);
+            adc_select_input(0);
+            char line[16];
+            int target = 0;
+            absolute_time_t next = get_absolute_time();
+
+            while (true) {
+                int speed = measure_speed();
+                drive(control(target, speed));
+                if (read_line(line, sizeof line)) {
+                    if (line[0] == '?') {
+                        printf("speed %d\n", speed);
+                    } else {
+                        target = limit(atoi(line), 0, 150);
+                        printf("target %d\n", target);
+                    }
+                }
+                next = delayed_by_ms(next, PERIOD_MS);
+                sleep_until(next);
+            }
+        }
+    hints:
+      - Put the calculation into a function control(target, speed) that returns the drive.
+      - "return limit(KP * (target - speed), 0, 999);"
+    check:
+      - wait: 50
+      - send: "100\n"
+      - prints: target 100
+      - wait: 1500
+      - motor: [55, 97]
+      - send: "?\n"
+      - prints: speed *
+        between: [55, 97]
+      - send: "40\n"
+      - prints: target 40
+      - wait: 1500
+      - motor: [15, 39]
+      - send: "0\n"
+      - prints: target 0
+      - wait: 1500
+      - motor: [0, 5]
+  - id: motor-pid
+    title: PID
+    lesson: |
+      The **I** part adds up what is missing. As long as the speed is too low the sum grows, and with it the drive, until nothing is missing. It also finds out by itself how much drive a load needs. That is what you see when you hold the shaft.
+
+      The **D** part acts against fast changes. When a load suddenly slows the motor down, D pushes at once, before much is missing. Take it from the measured speed and not from the error, so that a new target gives no kick. In a motor this small it does little. In a robot's arm it is what stops the swinging.
+
+      Three things to watch:
+
+      - **Windup.** While the output is at a limit, do not go on adding.
+      - **Stop means stop.** With a target of 0, switch the drive off and clear the sum.
+      - **Units.** Here the gains count in 1/256, so that small ones can be integers.
+
+      To find the gains, begin with I and D at 0. Raise P until the motor begins to swing, and take half. Then raise I until the rest of the error is gone within the time you want. Add D last, if at all.
+
+      Try a load: in the list of parts, hold the shaft of the motor.
+    task: |
+      Make it a **PID controller**. The motor should hold its target within **5 %**: 100 turns a second within 1.5 seconds after the start, again within 1.5 seconds after somebody **holds the shaft**, and also after they let go. A target of 0 stops it.
+    solution:
+      bench:
+        - mosfet e40
+        - motor e45 e46
+        - diode 1N4007 d46 d45
+        - supply 5 1 a45 GND
+        - wire yellow GP15 a40
+        - wire black GND a42
+        - wire blue a41 a46
+        - resistor 10000 c41 c36
+        - resistor 10000 d36 d32
+        - wire green GP26 a36
+        - wire black GND a32
+        - probe scope.1 b46
+      code: |
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "pico/stdlib.h"
+        #include "hardware/adc.h"
+        #include "hardware/pwm.h"
+
+        #define MOTOR 15
+        #define SENSE 26
+        #define SUPPLY_MV 5000
+        #define MV_PER_TURN 25   // what the motor makes at one turn a second
+        #define PERIOD_MS 20
+        // The gains, in 1/256 of a thousandth.
+        #define KP 1500
+        #define KI 200
+        #define KD 300
+
+        // Collects characters from the console. True when a whole line is there.
+        static bool read_line(char *line, size_t size) {
+            static size_t length;
+            int c = getchar_timeout_us(0);
+            if (c == PICO_ERROR_TIMEOUT) {
+                return false;
+            }
+            if (c == '\n' || c == '\r') {
+                line[length] = '\0';
+                bool any = length > 0;
+                length = 0;
+                return any;
+            }
+            if (length < size - 1) {
+                line[length++] = c;
+            }
+            return false;
+        }
+
+        static int limit(int value, int low, int high) {
+            return value < low ? low : value > high ? high : value;
+        }
+
+        static void drive(int permille) {
+            pwm_set_gpio_level(MOTOR, permille);
+        }
+
+        // Turns a second, from the voltage that the motor makes while it is not driven. Takes 2.5 ms.
+        static int measure_speed(void) {
+            drive(0);
+            sleep_us(2500);   // the pulse under way ends, and the current dies away
+            int sum = 0;
+            for (int i = 0; i < 8; i++) {
+                sum += adc_read();
+            }
+            int drain_mv = 2 * (sum / 8 * 3300 / 4096);   // the divider halves it
+            int emf_mv = SUPPLY_MV - drain_mv;
+            return emf_mv > 0 ? emf_mv / MV_PER_TURN : 0;
+        }
+
+        // The part of the time that the motor is driven, in thousandths. Call it every PERIOD_MS.
+        static int control(int target, int speed) {
+            static int integral;
+            static int last_speed;
+            if (target == 0) {
+                integral = 0;
+                last_speed = speed;
+                return 0;
+            }
+            int error = target - speed;
+            int wanted = (KP * error + KI * (integral + error) - KD * (speed - last_speed)) / 256;
+            int output = limit(wanted, 0, 999);
+            if (output == wanted) {
+                integral += error;   // not while the output is at its limit
+            }
+            last_speed = speed;
+            return output;
+        }
+
+        int main(void) {
+            stdio_init_all();
+            gpio_set_function(MOTOR, GPIO_FUNC_PWM);
+            uint slice = pwm_gpio_to_slice_num(MOTOR);
+            pwm_set_clkdiv(slice, 24);
+            pwm_set_wrap(slice, 999);
+            pwm_set_enabled(slice, true);
+            adc_init();
+            adc_gpio_init(SENSE);
+            adc_select_input(0);
+            char line[16];
+            int target = 0;
+            absolute_time_t next = get_absolute_time();
+
+            while (true) {
+                int speed = measure_speed();
+                drive(control(target, speed));
+                if (read_line(line, sizeof line)) {
+                    if (line[0] == '?') {
+                        printf("speed %d\n", speed);
+                    } else {
+                        target = limit(atoi(line), 0, 150);
+                        printf("target %d\n", target);
+                    }
+                }
+                next = delayed_by_ms(next, PERIOD_MS);
+                sleep_until(next);
+            }
+        }
+    hints:
+      - Keep the sum and the last speed in static variables of control.
+      - "output = (KP * error + KI * (integral + error) - KD * (speed - last_speed)) / 256"
+      - Gains that work are 1500, 200 and 300.
+    check:
+      - wait: 50
+      - send: "100\n"
+      - prints: target 100
+      - wait: 1500
+      - motor: [95, 105]
+      - press: motor
+      - wait: 1500
+      - motor: [95, 105]
+      - send: "?\n"
+      - prints: speed *
+        between: [95, 105]
+      - release: motor
+      - wait: 1500
+      - motor: [95, 105]
+      - send: "50\n"
+      - prints: target 50
+      - wait: 2000
+      - motor: [47, 53]
+      - send: "0\n"
+      - prints: target 0
+      - wait: 1500
+      - motor: [0, 5]

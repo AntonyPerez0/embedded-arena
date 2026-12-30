@@ -1,0 +1,491 @@
+number: 25
+phase: 6
+title: Interrupts with an RTOS
+summary: Handlers that wake tasks, software timers, the watchdog and low power.
+steps:
+  - id: defer-to-task
+    title: From the handler to a task
+    lesson: |
+      With an RTOS a handler has even less to do: it wakes a task, and the task does the work. This is called **deferred** interrupt handling.
+
+      The lightest signal is a **task notification**. The task waits for it, blocked:
+
+      ```c
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      ```
+
+      The handler sends it:
+
+      ```c
+      BaseType_t woken = pdFALSE;
+      vTaskNotifyGiveFromISR(handler_task, &woken);
+      portYIELD_FROM_ISR(woken);
+      ```
+
+      Two things to remember:
+
+      - In a handler, use only the functions that end in `FromISR`. The others may block, and a handler cannot.
+      - `woken` becomes true when the signal has made a task ready that is above the one that was interrupted. `portYIELD_FROM_ISR(woken)` then switches to it right after the handler. Without that line the task has to wait for the next tick, up to a millisecond later.
+
+      The kernel's functions may be called from the timer's and the pins' interrupts here. In other systems you must check the interrupt's priority first.
+    challenges:
+      - id: wake-at-once
+        task: |
+          The handler raises GP3 every 7.3 ms and wakes `worker`, which lowers it again. GP3 is on the scope. Sometimes that takes most of a millisecond. Make it always less than **0.2 ms**.
+        bench: &latency
+          - probe scope.1 GP3
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static TaskHandle_t worker_task;
+
+          static bool on_timer(repeating_timer_t *timer) {
+              (void)timer;
+              gpio_put(3, 1);
+              vTaskNotifyGiveFromISR(worker_task, NULL);
+              return true;
+          }
+
+          static void worker(void *arg) {
+              (void)arg;
+              while (true) {
+                  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+                  gpio_put(3, 0);
+              }
+          }
+
+          // It always has something to do.
+          static void background(void *arg) {
+              (void)arg;
+              while (true) {
+              }
+          }
+
+          int main(void) {
+              gpio_init(3);
+              gpio_set_dir(3, GPIO_OUT);
+              xTaskCreate(worker, "worker", 256, NULL, 3, &worker_task);
+              xTaskCreate(background, "background", 256, NULL, 1, NULL);
+              static repeating_timer_t timer;
+              add_repeating_timer_us(-7300, on_timer, NULL, &timer);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: *latency
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static TaskHandle_t worker_task;
+
+            static bool on_timer(repeating_timer_t *timer) {
+                (void)timer;
+                gpio_put(3, 1);
+                BaseType_t woken = pdFALSE;
+                vTaskNotifyGiveFromISR(worker_task, &woken);
+                portYIELD_FROM_ISR(woken);
+                return true;
+            }
+
+            static void worker(void *arg) {
+                (void)arg;
+                while (true) {
+                    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+                    gpio_put(3, 0);
+                }
+            }
+
+            // It always has something to do.
+            static void background(void *arg) {
+                (void)arg;
+                while (true) {
+                }
+            }
+
+            int main(void) {
+                gpio_init(3);
+                gpio_set_dir(3, GPIO_OUT);
+                xTaskCreate(worker, "worker", 256, NULL, 3, &worker_task);
+                xTaskCreate(background, "background", 256, NULL, 1, NULL);
+                static repeating_timer_t timer;
+                add_repeating_timer_us(-7300, on_timer, NULL, &timer);
+                vTaskStartScheduler();
+            }
+        hints:
+          - The handler throws away the news that a higher task was woken. It passes NULL.
+          - Declare BaseType_t woken = pdFALSE, pass its address, and end with portYIELD_FROM_ISR(woken).
+        check:
+          - wait: 30
+          - longest: GP3
+            below: 0.2
+            for: 300
+          - task: worker
+            share: [0, 5]
+            for: 100
+  - id: software-timers
+    title: Software timers
+    lesson: |
+      A task that only waits and then does one small thing is a waste of a stack. For that there are **software timers**. You give the kernel a function and a time, and it calls the function when the time is up.
+
+      ```c
+      #include "timers.h"
+
+      static void on_expire(TimerHandle_t timer) {
+          (void)timer;
+          gpio_put(15, 0);
+      }
+
+      TimerHandle_t off = xTimerCreate("off", pdMS_TO_TICKS(300), pdFALSE, NULL, on_expire);
+      xTimerReset(off, 0);
+      ```
+
+      The third argument says whether it starts again by itself: `pdTRUE` for a periodic timer, `pdFALSE` for one that fires once. `xTimerReset` starts it, or starts its time *anew* if it is running.
+
+      All these functions run in one task of the kernel, the timer service. So they must be short and must never block, or all the other timers wait.
+    challenges:
+      - id: stairway-light
+        task: |
+          A stairway light: a press on the button switches the LED on, and it goes out **300 ms after the last press**. Now a second press while it is lit does nothing. Use a **software timer** that each press starts anew.
+        bench: &stairs
+          - resistor 330 e25 e29
+          - led yellow d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+          #include "timers.h"
+
+          static void watch(void *arg) {
+              (void)arg;
+              bool was_down = false;
+              while (true) {
+                  bool down = !gpio_get(14);
+                  if (down && !was_down) {
+                      gpio_put(15, 1);
+                      vTaskDelay(pdMS_TO_TICKS(300));
+                      gpio_put(15, 0);
+                  }
+                  was_down = down;
+                  vTaskDelay(pdMS_TO_TICKS(10));
+              }
+          }
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+              xTaskCreate(watch, "watch", 256, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: *stairs
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+            #include "timers.h"
+
+            static TimerHandle_t off;
+
+            static void on_expire(TimerHandle_t timer) {
+                (void)timer;
+                gpio_put(15, 0);
+            }
+
+            static void watch(void *arg) {
+                (void)arg;
+                bool was_down = false;
+                while (true) {
+                    bool down = !gpio_get(14);
+                    if (down && !was_down) {
+                        gpio_put(15, 1);
+                        xTimerReset(off, portMAX_DELAY);
+                    }
+                    was_down = down;
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+            }
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                off = xTimerCreate("off", pdMS_TO_TICKS(300), pdFALSE, NULL, on_expire);
+                xTaskCreate(watch, "watch", 256, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - The function of the timer switches the LED off. The task only switches it on and starts the timer.
+          - Create the timer in main with xTimerCreate. pdFALSE makes it fire once.
+          - "On a press: gpio_put(15, 1); xTimerReset(off, portMAX_DELAY);"
+        check:
+          - wait: 50
+          - dark: yellow
+          - press: button
+          - wait: 30
+          - lit: yellow
+            for: 70
+          - release: button
+          - wait: 100
+          - press: button
+          - wait: 30
+          - lit: yellow
+            for: 240
+          - release: button
+          - wait: 80
+          - dark: yellow
+            for: 200
+  - id: watchdog
+    title: The watchdog
+    lesson: |
+      A device in a wall or in a satellite has nobody to press reset when it hangs. It has a **watchdog**: a timer in the hardware that counts down and resets the chip at zero. The program must set it back in time, again and again. This is called **feeding** it. If the program hangs, nobody feeds the dog, and the chip starts afresh.
+
+      ```c
+      #include "hardware/watchdog.h"
+
+      watchdog_enable(100, true);   // 100 ms
+      watchdog_update();            // feed it
+      ```
+
+      Where you feed it matters. In a timer interrupt it would be useless: interrupts go on while the main program hangs. Feed it in one place, after you know that **everything important is alive**. With several tasks, each one sets a flag when it has done its round. A supervisor feeds the dog only when all flags are set, and then clears them.
+
+      After a reset, `watchdog_enable_caused_reboot()` says whether it was the dog. A good program notes that down, because a reset hides a bug.
+    challenges:
+      - id: feed-when-alive
+        task: |
+          `measure` hangs after some rounds. The supervisor feeds the dog anyway, so nothing ever happens. Feed it **only when both** `measure_alive` and `report_alive` are set, and then clear both. The chip then resets, and prints `started by the watchdog`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "hardware/watchdog.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static volatile bool measure_alive;
+          static volatile bool report_alive;
+
+          static void measure(void *arg) {
+              (void)arg;
+              for (int n = 0;; n++) {
+                  measure_alive = true;
+                  if (n == 30) {
+                      vTaskSuspend(NULL);   // waits for a sensor that never answers
+                  }
+                  vTaskDelay(pdMS_TO_TICKS(10));
+              }
+          }
+
+          static void report(void *arg) {
+              (void)arg;
+              while (true) {
+                  report_alive = true;
+                  vTaskDelay(pdMS_TO_TICKS(20));
+              }
+          }
+
+          static void supervisor(void *arg) {
+              (void)arg;
+              watchdog_enable(200, true);
+              while (true) {
+                  vTaskDelay(pdMS_TO_TICKS(50));
+                  watchdog_update();
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              printf("started by %s\n", watchdog_enable_caused_reboot() ? "the watchdog" : "power");
+              xTaskCreate(measure, "measure", 256, NULL, 2, NULL);
+              xTaskCreate(report, "report", 256, NULL, 1, NULL);
+              xTaskCreate(supervisor, "supervisor", 256, NULL, 3, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "hardware/watchdog.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static volatile bool measure_alive;
+            static volatile bool report_alive;
+
+            static void measure(void *arg) {
+                (void)arg;
+                for (int n = 0;; n++) {
+                    measure_alive = true;
+                    if (n == 30) {
+                        vTaskSuspend(NULL);   // waits for a sensor that never answers
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+            }
+
+            static void report(void *arg) {
+                (void)arg;
+                while (true) {
+                    report_alive = true;
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                }
+            }
+
+            static void supervisor(void *arg) {
+                (void)arg;
+                watchdog_enable(200, true);
+                while (true) {
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                    if (measure_alive && report_alive) {
+                        measure_alive = false;
+                        report_alive = false;
+                        watchdog_update();
+                    }
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                printf("started by %s\n", watchdog_enable_caused_reboot() ? "the watchdog" : "power");
+                xTaskCreate(measure, "measure", 256, NULL, 2, NULL);
+                xTaskCreate(report, "report", 256, NULL, 1, NULL);
+                xTaskCreate(supervisor, "supervisor", 256, NULL, 3, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Put watchdog_update in an if that asks for both flags.
+          - Clear the flags inside the if. A task that hangs then does not set its flag again.
+        check:
+          - prints: started by power
+          - quiet: 250
+          - prints: started by the watchdog
+  - id: low-power
+    title: Sleep when there is nothing to do
+    lesson: |
+      A sensor that runs on a coin cell for five years sleeps for more than 99.9 % of its life. A core that waits in a loop draws as much current as one that calculates.
+
+      The instruction `wfi`, wait for interrupt, stops the core's clock until an interrupt comes. With FreeRTOS you get it almost for free: when all tasks are blocked, the kernel runs its idle task, and that calls a hook, which here executes `wfi`. So the rule for low power is the same as for good real-time behaviour: **a task that waits must block.** The share of the idle task tells you how well you do.
+
+      Asking a pin every millisecond keeps the core busy for nothing. Let an interrupt wake the task instead.
+
+      Real low-power designs go further. They slow the clock down, switch off peripherals, stop the tick while everyone sleeps, and measure the current with an instrument, because a single pull-up in the wrong place can cost more than the core.
+    challenges:
+      - id: event-driven
+        task: |
+          `watch` asks the button on GP14 all the time, and the core never sleeps. Let the **pin's interrupt** wake it, so that the idle task has at least **95 %** of the time. Each press flips the LED on GP15. The 30 ms after a press are for the bounce.
+        bench: &sleepy
+          - resistor 330 e25 e29
+          - led green d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e40
+          - wire blue GP14 a40
+          - wire black GND j42
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+
+          static TaskHandle_t watch_task;
+
+          static void on_press(uint pin, uint32_t events) {
+              (void)pin;
+              (void)events;
+              // Wake the task here.
+          }
+
+          static void watch(void *arg) {
+              (void)arg;
+              while (true) {
+                  while (gpio_get(14)) {
+                  }
+                  gpio_xor_mask(1u << 15);
+                  while (!gpio_get(14)) {
+                  }
+                  vTaskDelay(pdMS_TO_TICKS(30));
+              }
+          }
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              gpio_init(14);
+              gpio_pull_up(14);
+              xTaskCreate(watch, "watch", 256, NULL, 1, &watch_task);
+              gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_press);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: *sleepy
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+
+            static TaskHandle_t watch_task;
+
+            static void on_press(uint pin, uint32_t events) {
+                (void)pin;
+                (void)events;
+                BaseType_t woken = pdFALSE;
+                vTaskNotifyGiveFromISR(watch_task, &woken);
+                portYIELD_FROM_ISR(woken);
+            }
+
+            static void watch(void *arg) {
+                (void)arg;
+                while (true) {
+                    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+                    vTaskDelay(pdMS_TO_TICKS(30));
+                    if (!gpio_get(14)) {
+                        gpio_xor_mask(1u << 15);
+                    }
+                    ulTaskNotifyTake(pdTRUE, 0);   // forget the edges of the bounce
+                }
+            }
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                gpio_init(14);
+                gpio_pull_up(14);
+                xTaskCreate(watch, "watch", 256, NULL, 1, &watch_task);
+                gpio_set_irq_enabled_with_callback(14, GPIO_IRQ_EDGE_FALL, true, on_press);
+                vTaskStartScheduler();
+            }
+        hints:
+          - In the handler, notify watch_task, as in the first step of this module.
+          - In the task, block in ulTaskNotifyTake instead of asking the pin.
+          - Wait 30 ms after the first edge, then look whether the button is still down. A release bounces too.
+        check:
+          - wait: 50
+          - task: IDLE
+            share: [95, 100]
+            for: 200
+          - dark: green
+          - press: button
+          - wait: 60
+          - lit: green
+            for: 50
+          - release: button
+          - wait: 60
+          - lit: green
+            for: 50
+          - press: button
+          - wait: 60
+          - dark: green
+            for: 50
+          - task: IDLE
+            share: [95, 100]
+            for: 100

@@ -1,0 +1,439 @@
+number: 32
+phase: 8
+title: Git and builds
+summary: Commits, branches and pull requests, finding the commit that broke it, versions and releases.
+steps:
+  - id: commits
+    title: Read a change, and take it back
+    lesson: |
+      **Git** keeps the history of a project as a chain of **commits**. Each commit holds a change, who made it, when, and a message that says why.
+
+      ```
+      git status             what did I change?
+      git diff               show the lines
+      git add blink.c        this goes into the next commit
+      git commit -m "Blink twice as fast"
+      git log --oneline      the history
+      git show a1b2c3d       one commit, with its lines
+      ```
+
+      In a **diff**, lines with `-` were taken out and lines with `+` were put in. Lines without a sign are there so that you find the place.
+
+      A good commit does **one thing**, and builds. A message such as *Fix stuff* helps nobody. *Debounce the start button, it counted twice* does.
+
+      When a commit turns out to be wrong, `git revert a1b2c3d` makes a new commit that does the opposite. The history stays as it was, which matters when others have it already.
+    challenges:
+      - id: revert-it
+        task: |
+          Since this commit the LED on GP15 is always lit. Revert it by hand: do the opposite of each line.
+
+          ```diff
+          commit 7d3f0a2  Tidy up the blink timing
+
+           #define PERIOD_MS 200
+          -#define ON_MS 50
+          +#define ON_MS PERIOD_MS
+          ...
+                   gpio_put(15, 1);
+                   sleep_ms(ON_MS);
+          -        gpio_put(15, 0);
+                   sleep_ms(PERIOD_MS - ON_MS);
+          ```
+        bench: &one
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include "pico/stdlib.h"
+
+          #define PERIOD_MS 200
+          #define ON_MS PERIOD_MS
+
+          int main(void) {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              while (true) {
+                  gpio_put(15, 1);
+                  sleep_ms(ON_MS);
+                  sleep_ms(PERIOD_MS - ON_MS);
+              }
+          }
+        solution:
+          bench: *one
+          code: |
+            #include "pico/stdlib.h"
+
+            #define PERIOD_MS 200
+            #define ON_MS 50
+
+            int main(void) {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                while (true) {
+                    gpio_put(15, 1);
+                    sleep_ms(ON_MS);
+                    gpio_put(15, 0);
+                    sleep_ms(PERIOD_MS - ON_MS);
+                }
+            }
+        hints:
+          - Lines with a + go out, lines with a - come back.
+          - There are two places.
+        check:
+          - pattern: ["red 50", "off 150"]
+            times: 2
+  - id: merge
+    title: Branches, pull requests and conflicts
+    lesson: |
+      A **branch** is a line of commits of its own. You make one for each piece of work, so that the main branch always works:
+
+      ```
+      git switch -c faster-blink     make a branch and go there
+      ...                            commit your work
+      git push -u origin faster-blink
+      ```
+
+      Then you open a **pull request**: please take my branch into main. Colleagues review it, a server builds it and runs the tests, and only then it is **merged**.
+
+      When two branches changed the same lines, Git cannot decide. It marks a **conflict**, and you do:
+
+      ```
+      <<<<<<< main
+          printf("temperature %d C\n", t);
+      =======
+          printf("temperature %d\n", t);
+          fflush(stdout);
+      >>>>>>> flush-the-log
+      ```
+
+      The upper part is from one side, the lower part from the other. The answer is rarely one of the two. Ask what **each side wanted**, and write lines that do both. Then remove the marks, build and test.
+
+      Small branches that live for a day or two have few conflicts.
+    challenges:
+      - id: keep-both
+        task: |
+          Main got a change that prints the unit, `21 C`. Your branch got one that limits the value to at most 50. Whoever resolved the conflict kept only one side:
+
+          ```
+          <<<<<<< main
+              printf("%d C\n", t);
+          =======
+              if (t > 50) {
+                  t = 50;
+              }
+              printf("%d\n", t);
+          >>>>>>> limit-the-value
+          ```
+
+          Repair `show`, so that it does what **both sides** wanted.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static void show(int t) {
+              printf("%d C\n", t);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              show(21);
+              show(50);
+              show(73);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static void show(int t) {
+                if (t > 50) {
+                    t = 50;
+                }
+                printf("%d C\n", t);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                show(21);
+                show(50);
+                show(73);
+
+                while (true) {
+                }
+            }
+        hints:
+          - The limit comes from one side, the unit from the other.
+        check:
+          - prints: 21 C
+          - prints: 50 C
+          - prints: 50 C
+  - id: bisect
+    title: Which commit broke it
+    lesson: |
+      It worked in March. It does not work now. In between there are 500 commits. Do you read them all?
+
+      `git bisect` finds the culprit in nine steps. It halves the range each time:
+
+      ```
+      git bisect start
+      git bisect bad                 this one is broken
+      git bisect good v1.3           this one was fine
+      ```
+
+      Git takes you to the commit in the middle. You build and test it, and say `git bisect good` or `git bisect bad`. Then it halves again. If a script can do the test, `git bisect run ./test.sh` does everything alone.
+
+      This works only if **every commit builds**. That is one more reason for small, whole commits.
+
+      The method behind it is **binary search**. You know it from the broken boards: measure in the middle, and see on which side the fault is.
+    challenges:
+      - id: first-bad
+        task: |
+          `is_bad(n)` builds and tests commit `n`. Commit 0 is good, commit 99 is bad, and all after the first bad one are bad too. The program tries them one after the other, which takes 73 tests. Find the **first bad commit** with at most **7** tests.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static int tests;
+
+          static bool is_bad(int commit) {
+              tests++;
+              return commit >= 73;
+          }
+
+          static int first_bad(int good, int bad) {
+              for (int n = good + 1; n < bad; n++) {
+                  if (is_bad(n)) {
+                      return n;
+                  }
+              }
+              return bad;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              printf("first bad %d\n", first_bad(0, 99));
+              printf("tests %d\n", tests);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static int tests;
+
+            static bool is_bad(int commit) {
+                tests++;
+                return commit >= 73;
+            }
+
+            static int first_bad(int good, int bad) {
+                while (bad - good > 1) {
+                    int middle = good + (bad - good) / 2;
+                    if (is_bad(middle)) {
+                        bad = middle;
+                    } else {
+                        good = middle;
+                    }
+                }
+                return bad;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                printf("first bad %d\n", first_bad(0, 99));
+                printf("tests %d\n", tests);
+
+                while (true) {
+                }
+            }
+        hints:
+          - Keep two numbers, a commit that is known to be good and one that is known to be bad.
+          - Test the one in the middle. It becomes the new good one or the new bad one.
+          - Stop when they are neighbours.
+        check:
+          - prints: first bad 73
+          - prints: tests *
+            between: [1, 7]
+  - id: versions
+    title: Versions
+    lesson: |
+      A customer calls: the pump stops at night. The first question is which **version** is in it. So every firmware must be able to say what it is, at start-up or when asked.
+
+      The usual scheme is **semantic versioning**, three numbers, such as `2.4.1`:
+
+      - the first, **major**, goes up when something that others rely on has changed;
+      - the second, **minor**, when something was added and everything else still works;
+      - the third, **patch**, for repairs only.
+
+      In Git a release gets a **tag**, `git tag v2.4.1`. The build puts the tag and the commit into the program, for example with `-DVERSION=\"2.4.1\"`, so that nobody types it in by hand. From the number you can then get exactly the source that is in the pump.
+
+      A device that updates itself has to compare versions. As text that goes wrong: "1.10.0" comes before "1.9.0" in the alphabet. Compare the numbers, major first.
+    challenges:
+      - id: newer
+        task: |
+          `is_newer(a, b)` says whether version `a` is newer than `b`. It compares text, and gets the third pair wrong. Compare the **numbers**. `sscanf(text, "%d.%d.%d", ...)` takes them out.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include <string.h>
+          #include "pico/stdlib.h"
+
+          #define VERSION "1.4.2"
+
+          static bool is_newer(const char *a, const char *b) {
+              return strcmp(a, b) > 0;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              printf("firmware %s\n", VERSION);
+              printf("%d\n", is_newer("1.4.3", VERSION));
+              printf("%d\n", is_newer("1.4.2", VERSION));
+              printf("%d\n", is_newer("1.10.0", VERSION));
+              printf("%d\n", is_newer("0.9.9", VERSION));
+              printf("%d\n", is_newer("2.0.0", VERSION));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include <string.h>
+            #include "pico/stdlib.h"
+
+            #define VERSION "1.4.2"
+
+            static bool is_newer(const char *a, const char *b) {
+                int x[3] = {0};
+                int y[3] = {0};
+                sscanf(a, "%d.%d.%d", &x[0], &x[1], &x[2]);
+                sscanf(b, "%d.%d.%d", &y[0], &y[1], &y[2]);
+                for (int i = 0; i < 3; i++) {
+                    if (x[i] != y[i]) {
+                        return x[i] > y[i];
+                    }
+                }
+                return false;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                printf("firmware %s\n", VERSION);
+                printf("%d\n", is_newer("1.4.3", VERSION));
+                printf("%d\n", is_newer("1.4.2", VERSION));
+                printf("%d\n", is_newer("1.10.0", VERSION));
+                printf("%d\n", is_newer("0.9.9", VERSION));
+                printf("%d\n", is_newer("2.0.0", VERSION));
+
+                while (true) {
+                }
+            }
+        hints:
+          - Read three numbers from each text into an array.
+          - The first pair that differs decides. If none differs, the versions are the same.
+        check:
+          - prints: firmware 1.4.2
+          - prints: "1"
+          - prints: "0"
+          - prints: "1"
+          - prints: "0"
+          - prints: "1"
+  - id: release
+    title: Build it and ship it
+    lesson: |
+      Your computer has one kind of processor, the Pico another. A compiler that makes programs for another kind of machine is a **cross compiler**. The one on this page runs in your browser, and makes code for a Cortex-M0+.
+
+      A build has stages. Each `.c` file is **compiled** to an object file. The **linker** joins them with the SDK, and gives everything its address. The result is an **ELF** file, which also holds the names and lines for the debugger. What goes into the flash is only the bytes.
+
+      A Pico takes them as a **UF2** file. *Download UF2* on this page makes one from your program. To put it on a real Pico:
+
+      1. Hold the BOOTSEL button while you plug the USB cable in. The Pico shows up as a drive.
+      2. Copy the file to that drive. The Pico restarts, and your program runs.
+
+      Wire the parts as on the bench. The serial console is on GP0 and GP1, at 115200 baud, not on the USB cable. You need a USB-to-serial adapter for 3.3 V to read it.
+
+      For a **release** you build from a clean checkout of a tag, on a server and not on somebody's laptop. You test exactly the file that you ship, and keep it. The release often differs from the development build in its settings, such as the log messages. They cost time: at 115200 baud each character takes 87 µs.
+    challenges:
+      - id: quiet-release
+        task: |
+          The control pin GP15 should go up every 5 ms, but the debug messages take longer than that. Write `LOG` so that it prints only when `DEBUG` is 1, and build the **release** with `DEBUG` 0. The line `firmware 1.0.0` has to stay. When it passes, download the UF2.
+        bench: &pin
+          - probe scope.1 GP15
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          #define DEBUG 1
+
+          #define LOG(...) printf(__VA_ARGS__)
+
+          int main(void) {
+              stdio_init_all();
+              printf("firmware 1.0.0\n");
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+              absolute_time_t next = get_absolute_time();
+
+              for (int n = 0;; n++) {
+                  gpio_put(15, 1);
+                  LOG("step %d: everything is fine, nothing to report, carrying on with the next step\n", n);
+                  gpio_put(15, 0);
+                  next = delayed_by_ms(next, 5);
+                  sleep_until(next);
+              }
+          }
+        solution:
+          bench: *pin
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define DEBUG 0
+
+            #define LOG(...)                 \
+                do {                         \
+                    if (DEBUG) {             \
+                        printf(__VA_ARGS__); \
+                    }                        \
+                } while (0)
+
+            int main(void) {
+                stdio_init_all();
+                printf("firmware 1.0.0\n");
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+                absolute_time_t next = get_absolute_time();
+
+                for (int n = 0;; n++) {
+                    gpio_put(15, 1);
+                    LOG("step %d: everything is fine, nothing to report, carrying on with the next step\n", n);
+                    gpio_put(15, 0);
+                    next = delayed_by_ms(next, 5);
+                    sleep_until(next);
+                }
+            }
+        hints:
+          - "Put the printf in the macro into if (DEBUG) { }, with do { } while (0) around it, as in REQUIRE."
+          - When DEBUG is 0, the compiler sees that the printf is never reached, and leaves it out of the firmware.
+        check:
+          - prints: firmware 1.0.0
+          - quiet: 50
+          - rhythm: GP15
+            every: 5
+            within: 0.1
+            for: 200

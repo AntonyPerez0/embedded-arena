@@ -33,3 +33,18 @@ export function readSections(elf: Uint8Array): Map<string, Uint8Array> {
   };
   return new Map(headers.map(({ name, type, offset, size }) => [nameAt(name), type === SHT_NOBITS ? new Uint8Array() : elf.subarray(offset, offset + size)]));
 }
+
+/** Where a variable of a 32-bit little-endian ELF program is in memory, and how many bytes it has. Undefined when the program has none of that name. */
+export function findVariable(elf: Uint8Array, name: string): { address: number; size: number } | undefined {
+  const STT_OBJECT = 1;
+  const sections = readSections(elf);
+  const [table, names] = [sections.get(".symtab"), sections.get(".strtab")];
+  if (!table || !names) return undefined;
+  const view = new DataView(table.buffer, table.byteOffset, table.byteLength);
+  const wanted = new TextEncoder().encode(`${name}\0`);
+  for (let at = 0; at < table.length; at += 16) {
+    const start = view.getUint32(at, true);
+    if ((table[at + 12] & 15) === STT_OBJECT && wanted.every((byte, i) => names[start + i] === byte)) return { address: view.getUint32(at + 4, true), size: view.getUint32(at + 8, true) };
+  }
+  return undefined;
+}

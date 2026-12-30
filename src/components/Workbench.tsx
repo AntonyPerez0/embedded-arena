@@ -1,6 +1,6 @@
 // The bench as a page shows it: the Bench page has it to itself, and a step of the course puts its lesson beside it.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Bug, Check, Play, RotateCcw, Square } from "lucide-react";
+import { Bug, Check, Download, Play, RotateCcw, Square } from "lucide-react";
 import type { BenchScene } from "../bench/scene.ts";
 import { HOLES, isPlaced, readBoard, remove, replacePart, turnPart, BoardError, describe, type Board, type Lead, type Part } from "../circuit/board.ts";
 import { buzz } from "../bench/click.ts";
@@ -44,6 +44,13 @@ declare global {
   }
 }
 
+/** Lets the browser save a file. */
+function save(name: string, bytes: Uint8Array<ArrayBuffer>) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+  Object.assign(document.createElement("a"), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 const CONSOLE_LIMIT = 20_000;
 const NO_READINGS: Readings = { leds: {}, faults: [], values: {}, meter: null, supply: null };
@@ -80,6 +87,8 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
   const [progress, setProgress] = useState({ loaded: 0, total: 1 });
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [failure, setFailure] = useState("");
+  /** The file that was saved last, until something else is done. */
+  const [saved, setSaved] = useState("");
   const [serial, setSerial] = useState("");
   const [speed, setSpeed] = useState(1);
   const [readings, setReadings] = useState(NO_READINGS);
@@ -148,6 +157,11 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
         case "halted":
           setDebugged(built.current);
           return setStopped(data);
+        case "exported": {
+          const name = `${latest.current.benchId.split("/")[0]}.uf2`;
+          save(name, data.uf2);
+          return setSaved(name);
+        }
         case "failed": return setFailure(data.text);
         case "serial": return setSerial((before) => (before + data.text.replaceAll("\r\n", "\n")).slice(-CONSOLE_LIMIT));
         case "speed": return setSpeed(data.speed);
@@ -174,6 +188,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
     benchShown.current = benchId;
     if (fresh) {
       setSerial("");
+      setSaved("");
       setFailure("");
       setDiagnostics([]);
       setResult(null);
@@ -216,6 +231,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
 
   const clear = () => {
     setSerial("");
+    setSaved("");
     setFailure("");
     setDiagnostics([]);
     setResult(null);
@@ -293,6 +309,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
               <button className="btn btn-sm" onClick={() => run(true)} disabled={busy} title="Builds the program without optimization, and stops at breakpoints"><Bug className="icon" aria-hidden="true" />Debug</button>
               <button className="btn btn-sm" onClick={() => send({ type: "stop" })} disabled={phase === "stopped"}><Square className="icon" aria-hidden="true" />Stop</button>
               <button className="btn btn-sm" onClick={() => { setSerial(""); send({ type: "reset" }); }} disabled={phase !== "running" && phase !== "halted"}><RotateCcw className="icon" aria-hidden="true" />Reset</button>
+              <button className="btn btn-sm" onClick={() => { clear(); send({ type: "export", code, language }); }} disabled={busy} title="A file for a real Raspberry Pi Pico"><Download className="icon" aria-hidden="true" />Download UF2</button>
             </>
           )}
           {actions}
@@ -310,7 +327,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
         )}
         <p className="small bench-status" role="status">
           {phase === "checking" && "Checking what the bench does."}
-          {phase === "stopped" && code !== undefined && (errors > 0 ? `The program has ${errors} ${errors === 1 ? "error" : "errors"}.` : "Stopped.")}
+          {phase === "stopped" && code !== undefined && (errors > 0 ? `The program has ${errors} ${errors === 1 ? "error" : "errors"}.` : saved ? `Saved ${saved}. Hold BOOTSEL on a real Pico while you plug it in, then copy the file to the drive that appears.` : "Stopped.")}
           {phase === "downloading" && "Downloading the compiler."}
           {phase === "compiling" && "Compiling."}
           {phase === "halted" && "Halted by the debugger."}

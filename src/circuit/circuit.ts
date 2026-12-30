@@ -28,8 +28,8 @@ const NPN = { saturation: 6.7e-15, gain: 160, breakdown: 40, most: 0.2 };
 /** An IRLZ44N: 35 milliohms at 4 V on its gate. */
 const MOSFET = { threshold: 1.8, strength: 13, breakdown: 55, body: 0.8 };
 const POT_OHMS = 10e3;
-/** A small brushed motor for 3 to 6 V. */
-const MOTOR = { ohms: 10, henries: 2e-3, rotor: { torque: 0.004, inertia: 3e-7, friction: 1.6e-4 } };
+/** A small brushed motor for 3 to 6 V. `held` is its friction with two fingers on the shaft. */
+const MOTOR = { ohms: 10, henries: 2e-3, rotor: { torque: 0.004, inertia: 3e-7, friction: 1.6e-4 }, held: 6e-4 };
 /** Above this the brushes of a motor, or the contacts that open, make a spark. */
 const SPARK_VOLTS = 300;
 const SERVO = { rest: 800, moving: 22 };
@@ -351,6 +351,14 @@ export class Circuit {
   /** A servo's motor draws far more while it moves. */
   servo(id: string, moving: boolean): void {
     this.vary(id, moving ? SERVO.moving : SERVO.rest);
+  }
+
+  /** Two fingers on a motor's shaft rub against it. */
+  hold(id: string, held: boolean): void {
+    const rotor = this.coils.get(id)?.rotor;
+    if (!rotor) return;
+    rotor.friction = held ? MOTOR.held : MOTOR.rotor.friction;
+    this.solution = this.current();
   }
 
   /** True when voltages change by themselves as time passes. */

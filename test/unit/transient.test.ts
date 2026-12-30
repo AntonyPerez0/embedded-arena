@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { Network, type Element } from "../../src/circuit/solver.ts";
 import { Transient } from "../../src/circuit/transient.ts";
+import { layout } from "../../src/content/layout.ts";
+import { Simulation } from "../../src/emulator/simulation.ts";
 
 test("a change that is quicker than the shortest step still happens, and time goes on", () => {
   // 1 nF behind 0.03 ohm is charged within 30 picoseconds.
@@ -45,4 +47,25 @@ test("steps grow at most fourfold while a curve flattens out", () => {
   transient.switched();
   transient.advance(1, (step) => steps.push(step));
   expect(Math.max(...steps.slice(1, -1).map((step, i) => step / steps[i]))).toBeCloseTo(4, 6);
+});
+
+test("two fingers on a motor's shaft slow it down, for as long as they are there", () => {
+  const lines = ["motor e45 e46", "supply 5 1 a45 a46", "motor e50 e51", "wire red b45 a50", "wire black b46 a51"];
+  const sim = new Simulation(layout(lines));
+  const settle = () => {
+    for (let i = 0; i < 2500; i++) sim.step();
+    const { motor1, motor2 } = sim.readings().values;
+    return [motor1, motor2];
+  };
+  // At 5 V: (5 - 10 ohm x friction / 0.004) / 0.004 radians a second.
+  const [free, held] = [1.6e-4, 6e-4].map((friction) => (5 - (10 * friction) / 0.004) / 0.004 / (2 * Math.PI));
+  const near = (speeds: number[], want: number[]) => speeds.forEach((speed, i) => expect(Math.abs(speed - want[i])).toBeLessThan(1));
+  near(settle(), [free, free]);
+  sim.press("motor1", true);
+  near(settle(), [held, free]);
+  // Work elsewhere on the bench does not loosen the grip.
+  sim.setBoard(layout([...lines, "button e30"]));
+  near(settle(), [held, free]);
+  sim.press("motor1", false);
+  near(settle(), [free, free]);
 });

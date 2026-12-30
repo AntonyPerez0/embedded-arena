@@ -3,11 +3,13 @@ import { emptyBoard, type Board } from "../circuit/board.ts";
 import { Debugger, type View, type Watch } from "../debugger/debugger.ts";
 import { Program } from "../debugger/program.ts";
 import { Simulation } from "../emulator/simulation.ts";
+import { findKernel } from "../emulator/tasks.ts";
 import { grade } from "../grader/grade.ts";
 import type { LogicSettings } from "../instruments/logic.ts";
 import type { ScopeSettings } from "../instruments/scope.ts";
-import { buildFirmware, type Build, type Toolchain } from "../toolchain/build.ts";
+import { FLASH, buildFirmware, type Build, type Toolchain } from "../toolchain/build.ts";
 import { readMessages } from "../toolchain/messages.ts";
+import { toUf2 } from "../toolchain/uf2.ts";
 import { describeCompiler, loadCompiler } from "./compiler.ts";
 import type { Event, Language, Phase, Request } from "./protocol.ts";
 
@@ -31,6 +33,7 @@ function bench(board: Board): Simulation {
   const made = new Simulation(board);
   made.onSerial = (byte) => void (serial += decoder.decode(Uint8Array.of(byte), { stream: true }));
   made.onDamage = (damage) => post({ type: "damage", damage });
+  made.onReboot = attach;
   made.onFault = ({ isEnd }) => void (hasFallen = !isEnd);
   return made;
 }
@@ -51,15 +54,19 @@ function openDebugger(): Debugger {
   return bug;
 }
 
-function start(image: Uint8Array) {
-  sim.load(image);
+/** Look into the chip that has just started, if the learner debugs. */
+function attach() {
   hasFallen = false;
   bug = null;
-  if (session!.attach) {
-    const made = openDebugger();
-    post({ type: "breakpoints", lines: made.setBreakpoints(session!.breakpoints) });
-    made.setWatch(session!.watch);
-  }
+  if (!session!.attach) return;
+  const made = openDebugger();
+  post({ type: "breakpoints", lines: made.setBreakpoints(session!.breakpoints) });
+  made.setWatch(session!.watch);
+}
+
+function start(image: Uint8Array) {
+  sim.load(image);
+  attach();
   phase("running");
 }
 
@@ -195,16 +202,27 @@ async function check({ id, board, code, language, checks }: Extract<Request, { t
   sim.load(null);
   phase("stopped");
   wake();
-  const image = code === undefined ? null : ((await compile(code, language, mine))?.image ?? null);
-  if (code !== undefined && !image) return;
+  const build = code === undefined ? null : await compile(code, language, mine);
+  if (code !== undefined && !build) return;
   phase("checking");
   const judged = new Simulation(board);
-  judged.load(image);
+  judged.load(build && build.image, build && findKernel(build.elf));
   try {
     post({ type: "graded", id, result: grade(checks, board, judged) });
   } catch (error) {
     post({ type: "failed", text: `The emulated Pico stopped: ${error instanceof Error ? error.message : String(error)}` });
   }
+  phase("stopped");
+}
+
+async function makeFile({ code, language }: Extract<Request, { type: "export" }>) {
+  const mine = ++latest;
+  sim.load(null);
+  phase("stopped");
+  wake();
+  const build = await compile(code, language, mine);
+  if (!build) return;
+  post({ type: "exported", uf2: toUf2(build.image, FLASH) });
   phase("stopped");
 }
 
@@ -239,6 +257,9 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       break;
     case "run":
       void run(data);
+      return;
+    case "export":
+      void makeFile(data);
       return;
     case "stop":
       latest++;

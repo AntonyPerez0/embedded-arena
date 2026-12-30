@@ -56,7 +56,7 @@ function where(part: Part): string {
 }
 
 /** What pressing a part means, and what letting go of it means. */
-const PRESS: Partial<Record<Kind, [string, string]>> = { button: ["Press", "Release"], ldr: ["Cover", "Uncover"], ntc: ["Warm with a finger", "Let go"], thermometer: ["Warm with a finger", "Let go"], accelerometer: ["Tap", "Let go"] };
+const PRESS: Partial<Record<Kind, [string, string]>> = { button: ["Press", "Release"], ldr: ["Cover", "Uncover"], ntc: ["Warm with a finger", "Let go"], thermometer: ["Warm with a finger", "Let go"], accelerometer: ["Tap", "Let go"], motor: ["Hold the shaft", "Let go"] };
 
 type Props = {
   board: Board;

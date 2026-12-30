@@ -2,15 +2,18 @@ import { readFileSync, readdirSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { layout } from "../../src/content/layout.ts";
-import { readModule, readState } from "../../src/content/schema.ts";
+import { PHASES, readModule, readProject, readState } from "../../src/content/schema.ts";
 
-const course = () => readdirSync("content").sort().map((file) => readModule(parse(readFileSync(`content/${file}`, "utf8"))));
+const files = (folder: string) => readdirSync(folder).filter((name) => name.endsWith(".yaml")).sort().map((name) => parse(readFileSync(`${folder}/${name}`, "utf8")) as unknown);
+const course = () => files("content").map(readModule);
 
-test("Phases 1 to 5 are 21 modules, in order, and no two steps share an id", () => {
+test("the eight phases are 32 modules, in order, and no two steps or milestones share an id", () => {
   const modules = course();
-  expect(modules.map((m) => m.number)).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
-  expect(modules.map((m) => m.phase).join("")).toBe("111122222333334444555");
-  const ids = modules.flatMap((m) => m.steps.map((s) => s.id));
+  expect(modules.map((m) => m.number)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
+  expect(modules.map((m) => m.phase).join("")).toBe("11112222233333444455566667778888");
+  expect(PHASES).toHaveLength(8);
+  expect(modules.filter((m) => m.language === "cpp").map((m) => m.number)).toEqual([26, 27, 28]);
+  const ids = [...modules, ...files("content/projects").map(readProject)].flatMap((m) => m.steps.map((s) => s.id));
   expect(new Set(ids).size).toBe(ids.length);
 });
 
@@ -44,12 +47,46 @@ test("a module needs its names, a known phase, and objects where objects go", ()
   expect(read((m) => (m.number = 0))).toThrow("needs a number");
   expect(read((m) => (m.number = 1.5))).toThrow("needs a number");
   expect(read((m) => (m.phase = 0))).toThrow("is in no known phase");
-  expect(read((m) => (m.phase = 5))).not.toThrow();
-  expect(read((m) => (m.phase = 6))).toThrow("is in no known phase");
+  expect(read((m) => (m.phase = 8))).not.toThrow();
+  expect(read((m) => (m.phase = 9))).toThrow("is in no known phase");
   expect(read((m) => (m.title = " "))).toThrow("needs title");
   expect(read((m) => (m.steps[0].lesson = ""))).toThrow("module 1: needs lesson");
   expect(() => readModule(null)).toThrow("is not an object");
   expect(() => readModule("text")).toThrow("is not an object");
+});
+
+test("a file is in C unless it says C++", () => {
+  const language = (value: unknown) => read((m) => Object.assign(m, { language: value }));
+  expect(language(undefined)().language).toBe("c");
+  expect(language("c")().language).toBe("c");
+  expect(language("cpp")().language).toBe("cpp");
+  expect(language("rust")).toThrow("module 1: is in no known language");
+});
+
+test("each milestone of a project starts with the solution of the one before", () => {
+  const milestone = (id: string, line: string, code: string) => ({ id, title: "T", lesson: "L", task: "Do it.", solution: { bench: [line], code }, hints: ["One."], check: [{ lit: "red" }] });
+  const data = () => ({
+    id: "p", title: "P", summary: "S", start: { bench: ["button e40"], code: "0" },
+    milestones: [milestone("a", "led red d29 d30", "1"), milestone("b", "led red d31 d32", "2"), milestone("c", "led red d33 d34", "3")],
+  });
+  const project = readProject(data());
+  expect(project).toMatchObject({ id: "p", title: "P", summary: "S", language: "c" });
+  expect(project.steps.map(({ id, challenges }) => [id, challenges.length, challenges[0].id, challenges[0].bench, challenges[0].code])).toEqual([
+    ["a", 1, "build", ["button e40"], "0"], ["b", 1, "build", ["led red d29 d30"], "1"], ["c", 1, "build", ["led red d31 d32"], "2"],
+  ]);
+  const broken = (change: (d: ReturnType<typeof data>) => void) => () => {
+    const d = data();
+    change(d);
+    return readProject(d);
+  };
+  expect(broken((d) => d.milestones.pop())).toThrow("project p: needs 3 to 6 milestones");
+  expect(broken((d) => (d.milestones[2].id = "a"))).toThrow("project p: uses an id twice");
+  expect(broken((d) => (d.milestones[1].lesson = ""))).toThrow("project p: needs lesson");
+  expect(broken((d) => (d.milestones[1].hints = []))).toThrow("project p/b/build: needs hints");
+  expect(broken((d) => (d.summary = ""))).toThrow("project: needs summary");
+  expect(broken((d) => Object.assign(d, { start: undefined }))).toThrow("project p: is not an object");
+  expect(broken((d) => Object.assign(d, { language: "ada" }))).toThrow("project p: is in no known language");
+  expect(() => readProject(null)).toThrow("project: is not an object");
 });
 
 test("a challenge needs a task, hints, a bench that can be built, code on both sides or neither, and a check that expects something", () => {
@@ -70,6 +107,8 @@ test("a challenge needs a task, hints, a bench that can be built, code on both s
 
 test.each([
   { wait: 1 }, { lit: "red", mA: [1, 2], for: 3 }, { dark: "blue", for: 1 }, { pattern: ["red 1", "off 2"], times: 1 }, { flashes: "green", times: 1, ms: 1 },
+  { lights: "red", within: 1 }, { longest: "GP1", below: 0.1, for: 1 }, { rhythm: "GP1", every: 1, within: 0.1, for: 1 }, { task: "a", every: 1, for: 1 }, { task: "a", share: [0, 1], for: 1 },
+  { order: ["a", "b"], for: 1 }, { later: "x", within: 1 }, { press: "motor" },
   { prints: "x" }, { prints: "x*", between: [0, 1] }, { quiet: 1 }, { press: "button" }, { press: "ldr" }, { release: "ntc" }, { press: "thermometer" }, { press: "accelerometer" },
   { turn: 0 }, { turn: 1 }, { tilt: [-15, 15] }, { pulses: "GP1", hertz: 1 }, { pulses: "GP1", hertz: 1, duty: 1 }, { pulses: "GP1", hertz: 1, duty: 99 }, { steady: "GP1", for: 1 },
   { uart: "GP4", baud: 1, says: "A", for: 1 }, { volts: "a5", reads: [0, 1] }, { peak: "a5", below: 1, for: 1 }, { servo: 0 }, { servo: 180 }, { tone: 1 }, { motor: [0, 1] }, { meter: "volts", across: "resistor", reads: [0, 1] }, { meter: "amps", across: "led", reads: [-1, 0] },
@@ -80,6 +119,9 @@ test.each([
 test.each([
   null, "lit", {}, { glow: "red" }, { wait: 0 }, { wait: 1.5 }, { wait: "1" }, { press: "switch" }, { release: "switch" }, { send: "" }, { send: 1 },
   { lit: "pink" }, { lit: "red", mA: [2, 2] }, { lit: "red", mA: [1] }, { lit: "red", mA: [1, 2, 3] }, { lit: "red", mA: "12" }, { lit: "red", mA: [1, "2"] }, { lit: "red", for: 0 }, { lit: "red", extra: 1 },
+  { lights: "red" }, { lights: "pink", within: 1 }, { longest: "GP1", below: 0, for: 1 }, { longest: "GP1", below: "1", for: 1 }, { longest: "GP1", below: 1 }, { rhythm: "GP1", every: 1, within: 0, for: 1 },
+  { rhythm: "GP1", every: 0.5, within: 1, for: 1 }, { rhythm: "GP1", within: 1, for: 1 }, { task: "a", for: 1 }, { task: "a", every: 1 }, { task: "", every: 1, for: 1 }, { task: "a", every: 1, share: [0, 1], for: 1 },
+  { task: "a", share: [1, 0], for: 1 }, { share: [0, 1], for: 1 }, { order: ["a"], for: 1 }, { order: ["a", ""], for: 1 }, { order: "ab", for: 1 }, { order: ["a", "b"] }, { later: "", within: 1 }, { later: "x" },
   { dark: "pink" }, { pattern: ["red 1"], times: 1 }, { pattern: ["red 1", "pink 1"], times: 1 }, { pattern: ["red 1", 2], times: 1 }, { pattern: "red 1", times: 1 }, { pattern: ["red 1", "off 1"] },
   { flashes: "red", times: 1 }, { prints: "  " }, { quiet: -1 }, { meter: "off", across: "led", reads: [0, 1] }, { meter: "watts", across: "led", reads: [0, 1] },
   { press: "pot" }, { turn: -0.1 }, { turn: 1.1 }, { turn: "0" }, { tilt: [0, 15.1] }, { tilt: [-15.1, 0] }, { tilt: [0] }, { tilt: [0, 0, 0] }, { tilt: 3 }, { prints: "x", between: [1, 1] },

@@ -1,0 +1,451 @@
+number: 31
+phase: 8
+title: Standards and safety
+summary: MISRA C, static analysis, code review, requirements traceability, and DO-178C and IEC 61508 in outline.
+steps:
+  - id: misra
+    title: A safer part of C
+    lesson: |
+      C lets you write things that no two compilers have to understand in the same way. In a car or a pump that is not acceptable. **MISRA C** is a set of guidelines that leaves out the dangerous parts of the language. It was made for the car industry, and is used far beyond it.
+
+      Some of its ideas, in our own words:
+
+      - every `switch` has a `default`, and every case ends with a `break`;
+      - `if`, `else` and loops always have braces;
+      - no dynamic memory;
+      - no recursion, because nobody can say how deep the stack gets;
+      - no mixing of signed and unsigned, and no silent conversion to a narrower type;
+      - every variable has a value before it is read.
+
+      Each rule is there because of real accidents. A project may **deviate** from a rule. Then it writes down where, why, and why it is safe all the same. Silently ignoring a rule is not a deviation.
+
+      A tool checks the rules, not a person. The full text can be bought from MISRA.
+    challenges:
+      - id: missing-breaks
+        task: |
+          `r` should light only the red LED, `g` only the green one, and **any other key** should switch both off, because off is the safe state. The `switch` breaks two of the rules above. Repair it.
+        bench: &pair
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire green GP12 a35
+          - wire black GND a40
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          static void show(bool red, bool green) {
+              gpio_put(15, red);
+              gpio_put(12, green);
+          }
+
+          static void on_key(int key) {
+              switch (key) {
+                  case 'r':
+                      show(true, false);
+                  case 'g':
+                      show(false, true);
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init_mask(1u << 15 | 1u << 12);
+              gpio_set_dir_out_masked(1u << 15 | 1u << 12);
+
+              while (true) {
+                  on_key(getchar());
+              }
+          }
+        solution:
+          bench: *pair
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            static void show(bool red, bool green) {
+                gpio_put(15, red);
+                gpio_put(12, green);
+            }
+
+            static void on_key(int key) {
+                switch (key) {
+                    case 'r':
+                        show(true, false);
+                        break;
+                    case 'g':
+                        show(false, true);
+                        break;
+                    default:
+                        show(false, false);
+                        break;
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init_mask(1u << 15 | 1u << 12);
+                gpio_set_dir_out_masked(1u << 15 | 1u << 12);
+
+                while (true) {
+                    on_key(getchar());
+                }
+            }
+        hints:
+          - Without a break, the program runs on into the next case.
+          - Add default with show(false, false).
+        check:
+          - wait: 20
+          - send: r
+          - wait: 10
+          - lit: red
+            for: 20
+          - dark: green
+            for: 20
+          - send: g
+          - wait: 10
+          - lit: green
+            for: 20
+          - dark: red
+            for: 20
+          - send: x
+          - wait: 10
+          - dark: red
+            for: 20
+          - dark: green
+            for: 20
+  - id: static-analysis
+    title: Let tools read your code
+    lesson: |
+      **Static analysis** looks for mistakes without running the program. You have been using it all along: the compiler's **warnings**.
+
+      A warning means that the code is allowed, and probably not what you meant. Teams treat warnings as errors, with the option `-Werror`, so that the list stays empty. In a list of two hundred, nobody sees the new one.
+
+      Beyond the compiler there are tools that follow a value through many functions, such as `clang-tidy`, `cppcheck`, and commercial ones that are approved for safety work.
+
+      Do not silence a warning before you understand it. A cast makes it disappear, and perhaps the bug with it, from view.
+
+      This site compiles with `-Wall` and `-Wextra`. Below the editor you see each message with its line.
+    challenges:
+      - id: heed-the-warnings
+        task: |
+          The heater should be on below **20 °C**, and the fault lamp should stay dark, because there is no fault. The program compiles, but with **two warnings**, and both point at real bugs. At -5 °C the heater stays off, and the lamp is lit. Press Run, read the messages under the editor, and repair the lines.
+        bench: *pair
+        code: |
+          #include "pico/stdlib.h"
+
+          #define HEATER 15
+          #define FAULT_LAMP 12
+
+          static unsigned int limit = 20;   // degrees
+
+          static bool too_cold(int temperature) {
+              return temperature < limit;
+          }
+
+          int main(void) {
+              gpio_init_mask(1u << HEATER | 1u << FAULT_LAMP);
+              gpio_set_dir_out_masked(1u << HEATER | 1u << FAULT_LAMP);
+              int temperature = -5;
+              int fault = 0;
+
+              gpio_put(HEATER, too_cold(temperature));
+              if (fault = 1) {
+                  gpio_put(FAULT_LAMP, 1);
+              }
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: *pair
+          code: |
+            #include "pico/stdlib.h"
+
+            #define HEATER 15
+            #define FAULT_LAMP 12
+
+            static int limit = 20;   // degrees
+
+            static bool too_cold(int temperature) {
+                return temperature < limit;
+            }
+
+            int main(void) {
+                gpio_init_mask(1u << HEATER | 1u << FAULT_LAMP);
+                gpio_set_dir_out_masked(1u << HEATER | 1u << FAULT_LAMP);
+                int temperature = -5;
+                int fault = 0;
+
+                gpio_put(HEATER, too_cold(temperature));
+                if (fault == 1) {
+                    gpio_put(FAULT_LAMP, 1);
+                }
+
+                while (true) {
+                }
+            }
+        hints:
+          - In a comparison with an unsigned number, -5 becomes a very large one. What type should a temperature limit have?
+          - One = assigns. Two compare.
+        check:
+          - wait: 20
+          - lit: red
+            for: 50
+          - dark: green
+            for: 50
+  - id: code-review
+    title: Four eyes
+    lesson: |
+      In a **code review** a colleague reads your change before it goes in. Reviews find other mistakes than tests do: a missing case, a misunderstanding of the task, a name that misleads. They also spread knowledge, so that more than one person knows each part.
+
+      How to review well:
+
+      - Know first what the change is **for**. Then ask whether it does that.
+      - Read slowly, and not for hours. After some hundred lines the attention is gone, so changes should be small.
+      - Look at the **edges**: empty, zero, one, full, negative. At errors that nobody handles. At data that an interrupt shares.
+      - Leave spaces and commas to a tool.
+      - Write about the code, not about the person. *What happens here if count is 0?* helps more than *this is wrong*.
+
+      How to be reviewed well: make small changes, say why, and take a question as a hint that the code is not clear enough.
+    challenges:
+      - id: three-defects
+        task: |
+          A teammate asks you to review this average filter. There are **three defects** in it. One shows with no samples, one with the number of samples in the sum, and one when more than 4 samples have come in. The program prints `0`, `7`, `25` and `35` when all are repaired.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          #define SIZE 4
+
+          typedef struct {
+              int samples[SIZE];
+              int count;    // how many are in it, at most SIZE
+              int next;     // where the next one goes
+          } filter_t;
+
+          static void filter_add(filter_t *f, int sample) {
+              f->samples[f->next] = sample;
+              f->next = (f->next + 1) % SIZE;
+              f->count++;
+          }
+
+          static int filter_average(const filter_t *f) {
+              int sum = 0;
+              for (int i = 0; i < f->count - 1; i++) {
+                  sum += f->samples[i];
+              }
+              if (f->count == 0) {
+                  return -1;   // cannot happen
+              }
+              return sum / f->count;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              filter_t f = {0};
+              printf("%d\n", filter_average(&f));
+              filter_add(&f, 7);
+              printf("%d\n", filter_average(&f));
+
+              filter_t g = {0};
+              for (int i = 1; i <= 4; i++) {
+                  filter_add(&g, i * 10);
+              }
+              printf("%d\n", filter_average(&g));
+              filter_add(&g, 50);
+              printf("%d\n", filter_average(&g));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define SIZE 4
+
+            typedef struct {
+                int samples[SIZE];
+                int count;    // how many are in it, at most SIZE
+                int next;     // where the next one goes
+            } filter_t;
+
+            static void filter_add(filter_t *f, int sample) {
+                f->samples[f->next] = sample;
+                f->next = (f->next + 1) % SIZE;
+                if (f->count < SIZE) {
+                    f->count++;
+                }
+            }
+
+            static int filter_average(const filter_t *f) {
+                if (f->count == 0) {
+                    return 0;
+                }
+                int sum = 0;
+                for (int i = 0; i < f->count; i++) {
+                    sum += f->samples[i];
+                }
+                return sum / f->count;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                filter_t f = {0};
+                printf("%d\n", filter_average(&f));
+                filter_add(&f, 7);
+                printf("%d\n", filter_average(&f));
+
+                filter_t g = {0};
+                for (int i = 1; i <= 4; i++) {
+                    filter_add(&g, i * 10);
+                }
+                printf("%d\n", filter_average(&g));
+                filter_add(&g, 50);
+                printf("%d\n", filter_average(&g));
+
+                while (true) {
+                }
+            }
+        hints:
+          - What does the average of nothing give? The task says which number it should be.
+          - How often does the loop run when there is one sample?
+          - The comment says that count is at most SIZE. Does filter_add see to that?
+        check:
+          - prints: "0"
+          - prints: "7"
+          - prints: "25"
+          - prints: "35"
+  - id: traceability
+    title: From requirement to test
+    lesson: |
+      When a failure can hurt people, "it works" is not enough. You have to **show** that the product does what it should, and nothing else. The thread through all the paper is **traceability**: each requirement leads to the code that fulfils it and to the test that proves it, and each piece of code leads back to a requirement.
+
+      A good requirement has a number, is about one thing, and can be tested. *The heater shall be fast* is none. *REQ-2: The heater shall switch off within 100 ms when the temperature is above the limit* is one.
+
+      Two standards that you will meet in job ads:
+
+      - **IEC 61508** is about electronic safety systems in general. Machines, railways and cars have standards built on it, such as ISO 26262 for cars. It has four levels, SIL 1 to SIL 4. The higher the level, the less often the system may fail, and the more strictly you have to work.
+      - **DO-178C** is about software in aircraft. It has levels from A, where a failure is catastrophic, to E, where it has no effect. Level A asks among other things for tests that reach every decision in the code, and that show that each condition in it matters.
+
+      Neither tells you how to program. They tell you what you must be able to prove, and how independently it has to be checked. This is only an outline. The standards are thick, and learning to work with one takes training.
+    challenges:
+      - id: meet-the-requirements
+        task: |
+          The knob on GP26 stands for a temperature, 0 to 100. The red LED on GP15 is the heater. Write the program for these requirements, and note the number of each one in a comment where it is fulfilled:
+
+          - **REQ-1** The heater shall be on after the start while the temperature is 80 or less.
+          - **REQ-2** The heater shall switch off within 100 ms when the temperature is above 80.
+          - **REQ-3** After that it shall stay off, also when the temperature falls again.
+          - **REQ-4** Pressing the button on GP14 shall switch it on again, but only at 80 or less.
+        bench: &rig
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - button e34
+          - wire blue GP14 a34
+          - wire black GND j36
+          - pot e45
+          - wire black GND a45
+          - wire green GP26 a46
+          - wire red 3V3 a47
+        code: |
+          #include "pico/stdlib.h"
+          #include "hardware/adc.h"
+
+          #define HEATER 15
+          #define RESET 14
+          #define LIMIT 80
+
+          static int read_temperature(void) {
+              return adc_read() * 100 / 4095;
+          }
+
+          int main(void) {
+              gpio_init(HEATER);
+              gpio_set_dir(HEATER, GPIO_OUT);
+              gpio_init(RESET);
+              gpio_pull_up(RESET);
+              adc_init();
+              adc_gpio_init(26);
+              adc_select_input(0);
+
+              while (true) {
+                  gpio_put(HEATER, read_temperature() <= LIMIT);
+                  sleep_ms(10);
+              }
+          }
+        solution:
+          bench: *rig
+          code: |
+            #include "pico/stdlib.h"
+            #include "hardware/adc.h"
+
+            #define HEATER 15
+            #define RESET 14
+            #define LIMIT 80
+
+            static int read_temperature(void) {
+                return adc_read() * 100 / 4095;
+            }
+
+            int main(void) {
+                gpio_init(HEATER);
+                gpio_set_dir(HEATER, GPIO_OUT);
+                gpio_init(RESET);
+                gpio_pull_up(RESET);
+                adc_init();
+                adc_gpio_init(26);
+                adc_select_input(0);
+                bool tripped = false;
+
+                while (true) {
+                    if (read_temperature() > LIMIT) {
+                        tripped = true;              // REQ-2, REQ-3
+                    } else if (!gpio_get(RESET)) {
+                        tripped = false;             // REQ-4
+                    }
+                    gpio_put(HEATER, !tripped);      // REQ-1
+                    sleep_ms(10);
+                }
+            }
+        hints:
+          - REQ-3 needs a memory. A bool that says that the limit was passed is enough.
+          - Only the button clears it, and only when the temperature is not above the limit.
+        check:
+          - wait: 50
+          - lit: red
+            for: 50
+          - turn: 0.78
+          - wait: 50
+          - lit: red
+          - turn: 0.9
+          - wait: 95
+          - dark: red
+            for: 50
+          - press: button
+          - wait: 100
+          - dark: red
+            for: 50
+          - release: button
+          - wait: 50
+          - turn: 0.5
+          - wait: 50
+          - dark: red
+            for: 100
+          - press: button
+          - wait: 50
+          - lit: red
+            for: 50
+          - release: button
+          - wait: 50
+          - lit: red
+            for: 50

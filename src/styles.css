@@ -1144,7 +1144,7 @@ details[open] > summary.debug-row::before { content: "▾"; }
 
 /* ---------- the course */
 .learn-index { max-width: 52rem; margin: 0 auto; }
-.learn-index h3 { margin: 0.9rem 0 0.1rem; font-size: 1.05rem; }
+.learn-index h3, .learn-index h2.h3 { margin: 0.9rem 0 0.1rem; font-size: 1.05rem; }
 .learn-index .module:hover { border-color: var(--line); }
 .bench-page .step-text { position: static; max-height: none; height: auto; padding: 1.2rem 1.3rem; min-width: 0; }
 .bench-page .step-text h1 { font-size: 1.45rem; margin: 0 0 0.6rem; }

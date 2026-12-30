@@ -3,8 +3,9 @@ import { BoardError, LED_COLORS, MAX_TILT, METER_MODES, type Board, type LedColo
 import { layout } from "./layout.ts";
 
 type Range = [number, number];
-/** What a finger can press, cover, warm or tap. */
-export const TOUCHED = ["button", "ldr", "ntc", "thermometer", "accelerometer"] as const;
+export type Language = "c" | "cpp";
+/** What a finger can press, cover, warm, tap or hold. */
+export const TOUCHED = ["button", "ldr", "ntc", "thermometer", "accelerometer", "motor"] as const;
 export type Touched = (typeof TOUCHED)[number];
 
 /**
@@ -22,16 +23,29 @@ export type Check =
   | { send: string }
   | { lit: LedColor; mA?: Range; for?: number }
   | { dark: LedColor; for?: number }
+  /** Wait until an LED comes on, for at most some ms. */
+  | { lights: LedColor; within: number }
   | { pattern: string[]; times: number }
   | { flashes: LedColor; times: number; ms: number }
   /** The next line on the console. A final "*" stands for any rest, and `between` is where the first number in that rest has to be. */
   | { prints: string; between?: Range }
+  /** A line that comes at some time within some ms. Other lines may come before it. */
+  | { later: string; within: number }
   | { quiet: number }
   | { meter: MeterMode; across: "resistor" | "led"; reads: Range }
   /** What a pin does on its wire: how often it goes up each second, and for how much of the time it is high, in percent. */
   | { pulses: string; hertz: number; duty?: number }
   /** A point that must not change its level at all, not even for a microsecond. */
   | { steady: string; for: number }
+  /** The longest time that a pin is high within some ms, in ms. It has to go high at least once. */
+  | { longest: string; below: number; for: number }
+  /** A pin that goes up every so many ms, and each time at most `within` ms early or late. */
+  | { rhythm: string; every: number; within: number; for: number }
+  /** A FreeRTOS task: how often it starts its work, in ms, or its share of the core's time, in percent. */
+  | { task: string; every: number; for: number }
+  | { task: string; share: Range; for: number }
+  /** Tasks that start their work one after the other, in this order, again and again. Others may run in between. */
+  | { order: string[]; for: number }
   /** What an analyzer reads on a wire within some ms. */
   | { uart: string; baud: number; says: string; for: number }
   | { volts: string; reads: Range }
@@ -54,9 +68,11 @@ export type Challenge = {
   check: Check[];
 };
 export type Step = { id: string; title: string; lesson: string; challenges: Challenge[] };
-export type Module = { number: number; phase: number; title: string; summary: string; steps: Step[] };
+export type Module = { number: number; phase: number; title: string; summary: string; language: Language; steps: Step[] };
+/** A guided build. Each step is a milestone with one challenge, which starts where the solution of the last one ended. */
+export type Project = { id: string; title: string; summary: string; language: Language; steps: Step[] };
 
-export const PHASES = ["First light", "C for embedded", "Talking to the metal", "Buses", "Finding faults"];
+export const PHASES = ["First light", "C for embedded", "Talking to the metal", "Buses", "Finding faults", "Real time", "C++ for embedded", "Professional practice"];
 
 export const STEPS = { min: 3, max: 6 };
 export const CHALLENGES = { min: 1, max: 3 };
@@ -71,6 +87,7 @@ export function readState(text: string): { lit: LedColor[]; ms: number } | null 
 
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const isCount = (value: unknown) => Number.isInteger(value) && (value as number) > 0;
+const isAmount = (value: unknown) => typeof value === "number" && value > 0;
 const isColor = (value: unknown) => LED_COLORS.includes(value as LedColor);
 const isTouched = (value: unknown) => TOUCHED.includes(value as Touched);
 const isWithin = (low: number, high: number) => (value: unknown) => typeof value === "number" && value >= low && value <= high;
@@ -88,12 +105,19 @@ const KINDS: Record<string, Record<string, (value: unknown) => boolean>> = {
   lit: { lit: isColor, mA: isMissingOr(isRange), for: isMissingOr(isCount) },
   dark: { dark: isColor, for: isMissingOr(isCount) },
   pattern: { pattern: (v) => Array.isArray(v) && v.length > 1 && v.every((state) => typeof state === "string" && readState(state) !== null), times: isCount },
+  lights: { lights: isColor, within: isCount },
   flashes: { flashes: isColor, times: isCount, ms: isCount },
   prints: { prints: isText, between: isMissingOr(isRange) },
+  later: { later: isText, within: isCount },
   quiet: { quiet: isCount },
   meter: { meter: (v) => v !== "off" && METER_MODES.includes(v as MeterMode), across: (v) => v === "resistor" || v === "led", reads: isRange },
   pulses: { pulses: isText, hertz: isCount, duty: isMissingOr(isWithin(1, 99)) },
   steady: { steady: isText, for: isCount },
+  longest: { longest: isText, below: isAmount, for: isCount },
+  rhythm: { rhythm: isText, every: isCount, within: isAmount, for: isCount },
+  every: { task: isText, every: isCount, for: isCount },
+  share: { task: isText, share: isRange, for: isCount },
+  order: { order: (v) => Array.isArray(v) && v.length > 1 && v.every(isText), for: isCount },
   uart: { uart: isText, baud: isCount, says: isText, for: isCount },
   volts: { volts: isText, reads: isRange },
   peak: { peak: isText, below: isCount, for: isCount },
@@ -163,6 +187,28 @@ function readChallenge(data: unknown, where: string): Challenge {
   return raw as Challenge;
 }
 
+function readLanguage({ language = "c" }: Record<string, unknown>, where: string): Language {
+  need(language === "c" || language === "cpp", where, "is in no known language");
+  return language;
+}
+
+/** A project from the data of one file in content/projects/. Throws with the place and what is wrong. */
+export function readProject(data: unknown): Project {
+  const raw = object(data, "project");
+  texts(raw, ["id", "title", "summary"], "project");
+  const where = `project ${raw.id as string}`;
+  let start = object(raw.start, where);
+  const steps = list(raw.milestones, STEPS, where, "milestones").map((item) => {
+    const { id, title, lesson, ...rest } = object(item, where);
+    texts({ id, title, lesson }, ["id", "title", "lesson"], where);
+    const challenge = readChallenge({ ...rest, id: "build", bench: start.bench, code: start.code }, `${where}/${id as string}`);
+    start = challenge.solution;
+    return { id, title, lesson, challenges: [challenge] } as Step;
+  });
+  unique(steps, where);
+  return { ...raw, language: readLanguage(raw, where), steps } as Project;
+}
+
 /** A module from the data of one file in content/. Throws with the place and what is wrong. */
 export function readModule(data: unknown): Module {
   const raw = object(data, "module");
@@ -179,5 +225,5 @@ export function readModule(data: unknown): Module {
     return { ...step, challenges } as Step;
   });
   unique(steps, where);
-  return { ...raw, steps } as Module;
+  return { ...raw, language: readLanguage(raw, where), steps } as Module;
 }

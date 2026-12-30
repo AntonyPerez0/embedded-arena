@@ -1,5 +1,5 @@
 import type { Board } from "../circuit/board.ts";
-import type { Check } from "../content/schema.ts";
+import type { Check, Language } from "../content/schema.ts";
 import type { Go, Halt, View, Watch } from "../debugger/debugger.ts";
 import type { Damage, Readings } from "../emulator/simulation.ts";
 import type { Result } from "../grader/grade.ts";
@@ -7,7 +7,7 @@ import type { LogicFrame, LogicSettings } from "../instruments/logic.ts";
 import type { ScopeFrame, ScopeSettings } from "../instruments/scope.ts";
 import type { Diagnostic } from "../toolchain/messages.ts";
 
-export type Language = "c" | "cpp";
+export type { Language };
 
 /** From the page to the worker that compiles and runs. */
 export type Request =
@@ -25,6 +25,8 @@ export type Request =
   | { type: "arm" }
   /** With `debug` the program is built without optimization, and halts at the breakpoints. */
   | { type: "run"; code: string; language: Language; debug?: boolean; breakpoints?: number[] }
+  /** Build a program into a file for a real Pico. */
+  | { type: "export"; code: string; language: Language }
   /** The lines to halt at from now on. */
   | { type: "breakpoints"; lines: number[] }
   | { type: "watch"; watch: Watch | null }
@@ -47,6 +49,8 @@ export type Event =
   | { type: "phase"; phase: Phase }
   | { type: "built"; diagnostics: Diagnostic[] }
   | { type: "graded"; id: string; result: Result }
+  /** The program as a UF2 file. */
+  | { type: "exported"; uf2: Uint8Array<ArrayBuffer> }
   /** `text` says what went wrong, for the learner. */
   | { type: "failed"; text: string }
   /** The lines at which the breakpoints really are: one on a line without code moves to the next that has some. */

@@ -1,0 +1,423 @@
+number: 30
+phase: 8
+title: Testing firmware
+summary: Tests that catch mistakes, fake time, hardware in the loop, and assertions.
+steps:
+  - id: good-tests
+    title: A test that can fail
+    lesson: |
+      A **unit test** calls one function with chosen inputs, and compares the result with what is expected. Logic without hardware, such as parsers, filters and state machines, is easy to test. It is also where many bugs are. Such tests run on your own computer, the **host**, in milliseconds, at every change.
+
+      A test has value only if it **fails when the code is wrong**. So ask of each test: which mistake would it find? For a function that limits a value to a range, the interesting inputs are at the **boundaries**: just inside, exactly on it, and just outside.
+
+      There is a way to test the tests. You put a small mistake into the code, on purpose, and see whether a test notices. That is **mutation testing**. This site's own code is checked in that way.
+
+      A pointer to a function lets the same tests run on several versions of the code:
+
+      ```c
+      typedef int (*clamp_fn)(int value, int low, int high);
+
+      static bool tests_pass(clamp_fn clamp) {
+          return clamp(5, 0, 10) == 5 && ...;
+      }
+      ```
+    challenges:
+      - id: catch-the-mutants
+        task: |
+          `clamp` should limit a value to `low` and `high`. The program runs your tests on the good version and on **four broken ones**. Now they catch only one. Add checks to `tests_pass`, so that the good version passes and all four are caught.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          typedef int (*clamp_fn)(int value, int low, int high);
+
+          static bool tests_pass(clamp_fn clamp) {
+              return clamp(5, 0, 10) == 5;
+          }
+
+          static int good(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
+          static int broken_1(int v, int low, int high) { (void)v; (void)high; return low; }
+          static int broken_2(int v, int low, int high) { return v < low ? 0 : v > high ? high : v; }
+          static int broken_3(int v, int low, int high) { return v < low ? low : v >= high ? high - 1 : v; }
+          static int broken_4(int v, int low, int high) { return v < low ? low : v > high + 1 ? high : v; }
+
+          int main(void) {
+              stdio_init_all();
+              const clamp_fn broken[] = {broken_1, broken_2, broken_3, broken_4};
+              int caught = 0;
+              for (int i = 0; i < 4; i++) {
+                  if (!tests_pass(broken[i])) {
+                      caught++;
+                  }
+              }
+              printf("good version %s\n", tests_pass(good) ? "passes" : "fails");
+              printf("caught %d of 4\n", caught);
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            typedef int (*clamp_fn)(int value, int low, int high);
+
+            static bool tests_pass(clamp_fn clamp) {
+                return clamp(5, 0, 10) == 5 &&
+                       clamp(1, 3, 10) == 3 &&      // below, with a lower limit that is not 0
+                       clamp(3, 3, 10) == 3 &&
+                       clamp(10, 3, 10) == 10 &&    // exactly on the upper limit
+                       clamp(11, 3, 10) == 10 &&    // just above it
+                       clamp(500, 3, 10) == 10;
+            }
+
+            static int good(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
+            static int broken_1(int v, int low, int high) { (void)v; (void)high; return low; }
+            static int broken_2(int v, int low, int high) { return v < low ? 0 : v > high ? high : v; }
+            static int broken_3(int v, int low, int high) { return v < low ? low : v >= high ? high - 1 : v; }
+            static int broken_4(int v, int low, int high) { return v < low ? low : v > high + 1 ? high : v; }
+
+            int main(void) {
+                stdio_init_all();
+                const clamp_fn broken[] = {broken_1, broken_2, broken_3, broken_4};
+                int caught = 0;
+                for (int i = 0; i < 4; i++) {
+                    if (!tests_pass(broken[i])) {
+                        caught++;
+                    }
+                }
+                printf("good version %s\n", tests_pass(good) ? "passes" : "fails");
+                printf("caught %d of 4\n", caught);
+
+                while (true) {
+                }
+            }
+        hints:
+          - Test a value below the range, and use a lower limit that is not 0. Which version does that catch?
+          - Test exactly the upper limit, and the number after it.
+        check:
+          - prints: good version passes
+          - prints: caught 4 of 4
+  - id: fake-time
+    title: Time as a parameter
+    lesson: |
+      Code that calls `sleep_ms` or reads the clock itself is slow to test, and some things cannot be tested at all. How would you wait 49 days for a 32-bit count of milliseconds to overflow?
+
+      The trick is to take time in from outside, as a **parameter**:
+
+      ```c
+      bool debounce_update(debounce_t *d, bool level, uint32_t now_ms);
+      ```
+
+      In the product, the caller passes the real time. A test passes any time it wants, and "waits" 20 ms by adding 20. That is a **fake clock**. Nothing sleeps, and every run gives the same result.
+
+      The same idea works for all inputs. Functions that take values and return values are easy to test. Keep the parts that touch the hardware thin, and put the thinking into such functions.
+
+      A reminder from the module about integers: differences of unsigned times are right even when the count has wrapped round, `now - start >= 20`. A comparison of two points in time, `now >= start + 20`, is not.
+    challenges:
+      - id: forty-nine-days
+        task: |
+          The level has to be steady for 20 ms before `debounce_update` takes it over. The first two tests are fine. The third one starts 10 ms before the count overflows, and finds a **bug**. Repair `debounce_update`, so that all three print `ok`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          typedef struct {
+              bool stable;        // the level that counts
+              bool last;          // the level at the last look
+              uint32_t since;     // since when it has been like that
+          } debounce_t;
+
+          static bool debounce_update(debounce_t *d, bool level, uint32_t now) {
+              if (level != d->last) {
+                  d->last = level;
+                  d->since = now;
+              }
+              if (now >= d->since + 20) {
+                  d->stable = level;
+              }
+              return d->stable;
+          }
+
+          static void report(const char *name, bool ok) {
+              printf("%s %s\n", name, ok ? "ok" : "WRONG");
+          }
+
+          int main(void) {
+              stdio_init_all();
+
+              debounce_t a = {false, false, 0};
+              debounce_update(&a, true, 100);
+              report("too early", !debounce_update(&a, true, 119));
+              report("in time", debounce_update(&a, true, 120));
+
+              debounce_t b = {false, false, UINT32_MAX - 100};
+              debounce_update(&b, true, UINT32_MAX - 9);
+              report("overflow", !debounce_update(&b, true, UINT32_MAX - 4) && debounce_update(&b, true, 10));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            typedef struct {
+                bool stable;        // the level that counts
+                bool last;          // the level at the last look
+                uint32_t since;     // since when it has been like that
+            } debounce_t;
+
+            static bool debounce_update(debounce_t *d, bool level, uint32_t now) {
+                if (level != d->last) {
+                    d->last = level;
+                    d->since = now;
+                }
+                if (now - d->since >= 20) {
+                    d->stable = level;
+                }
+                return d->stable;
+            }
+
+            static void report(const char *name, bool ok) {
+                printf("%s %s\n", name, ok ? "ok" : "WRONG");
+            }
+
+            int main(void) {
+                stdio_init_all();
+
+                debounce_t a = {false, false, 0};
+                debounce_update(&a, true, 100);
+                report("too early", !debounce_update(&a, true, 119));
+                report("in time", debounce_update(&a, true, 120));
+
+                debounce_t b = {false, false, UINT32_MAX - 100};
+                debounce_update(&b, true, UINT32_MAX - 9);
+                report("overflow", !debounce_update(&b, true, UINT32_MAX - 4) && debounce_update(&b, true, 10));
+
+                while (true) {
+                }
+            }
+        hints:
+          - d->since + 20 overflows, and becomes a small number.
+          - Compare the time that has passed, not two points in time.
+        check:
+          - prints: too early ok
+          - prints: in time ok
+          - prints: overflow ok
+  - id: hardware-in-the-loop
+    title: Hardware in the loop
+    lesson: |
+      Tests on the host cannot tell you whether a pin really moves, or whether the solder joint holds. For that you test on the **target**, the real board.
+
+      In a **hardware-in-the-loop** test, instruments or a second board play the world around the device. They press its buttons, imitate its sensors and measure its outputs, and a computer runs all of it after every change. The check on this page does the same with your bench.
+
+      The simplest version needs one wire, a **loopback**: an output goes straight back to an input of the same chip. The firmware sends something, and checks that it arrives. Factories test every board like that before it is shipped. The test is called a power-on self-test when the device runs it itself, at each start.
+
+      Test both levels. An input that is stuck high passes a test that only sends a 1.
+    challenges:
+      - id: loopback
+        task: |
+          Connect **GP15 to GP14**, and finish `self_test`. It should set GP15 to a level, wait 10 µs, compare GP14 with it, and do so for **both levels**. GP14 has a pull-up, so without the wire the test must fail.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          #define OUT 15
+          #define IN 14
+
+          static bool self_test(void) {
+              return false;
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(OUT);
+              gpio_set_dir(OUT, GPIO_OUT);
+              gpio_init(IN);
+              gpio_pull_up(IN);
+
+              while (true) {
+                  printf("self-test %s\n", self_test() ? "ok" : "failed");
+                  sleep_ms(500);
+              }
+          }
+        solution:
+          bench:
+            - wire yellow GP15 GP14
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define OUT 15
+            #define IN 14
+
+            static bool self_test(void) {
+                for (int level = 0; level < 2; level++) {
+                    gpio_put(OUT, level);
+                    busy_wait_us(10);
+                    if (gpio_get(IN) != level) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(OUT);
+                gpio_set_dir(OUT, GPIO_OUT);
+                gpio_init(IN);
+                gpio_pull_up(IN);
+
+                while (true) {
+                    printf("self-test %s\n", self_test() ? "ok" : "failed");
+                    sleep_ms(500);
+                }
+            }
+        hints:
+          - In the list you can add a jumper wire from GP15 to GP14.
+          - A loop over the levels 0 and 1, and a return false at the first difference.
+        check:
+          - prints: self-test ok
+          - pulses: GP14
+            hertz: 2
+          - prints: self-test ok
+  - id: assertions
+    title: Assertions
+    lesson: |
+      An **assertion** states something that must be true at this point if the program is right:
+
+      ```c
+      assert(index < COUNT);
+      ```
+
+      If it is false, there is a bug, and to carry on would only hide it. An assertion is not for errors that can happen in normal use, such as wrong input from outside. For those there is error handling.
+
+      The standard `assert` stops the program. For a device that heats or moves something, stopping is not enough. It has to reach a **safe state** first: outputs off, then report, then stop or restart. So firmware often has an assertion of its own:
+
+      ```c
+      #define REQUIRE(condition) \
+          do { \
+              if (!(condition)) { \
+                  fail_safe(#condition, __LINE__); \
+              } \
+          } while (0)
+      ```
+
+      `#condition` turns the condition into text. `__LINE__` is the number of the line. The `do { } while (0)` makes the macro behave like one statement, also after an `if` without braces.
+
+      Decide with your team whether assertions stay in the released product. In much safety work they do, because the product is better off noticing.
+    challenges:
+      - id: fail-safe
+        task: |
+          The number keys choose a power level from the table, which has 4 entries, and GP15 switches the heater, shown by the LED. The key `7` reads past the end of the table, and the heater stays on. Write `REQUIRE`, and use it in `set_level`. When it fails, `fail_safe` should switch the heater **off**, print `failed: level < LEVELS`, and stay there.
+        bench: &heater
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+
+          #define HEATER 15
+          #define LEVELS 4
+
+          static const uint8_t power[LEVELS] = {0, 10, 50, 100};
+
+          static void fail_safe(const char *what) {
+              (void)what;
+          }
+
+          static void set_level(uint level) {
+              gpio_put(HEATER, power[level] > 0 || level >= LEVELS);
+              printf("level %u\n", level);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              gpio_init(HEATER);
+              gpio_set_dir(HEATER, GPIO_OUT);
+
+              while (true) {
+                  int key = getchar();
+                  if (key >= '0' && key <= '9') {
+                      set_level(key - '0');
+                  }
+                  if (key == '!') {
+                      fail_safe("test");
+                  }
+              }
+          }
+        solution:
+          bench: *heater
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+
+            #define HEATER 15
+            #define LEVELS 4
+
+            #define REQUIRE(condition)         \
+                do {                           \
+                    if (!(condition)) {        \
+                        fail_safe(#condition); \
+                    }                          \
+                } while (0)
+
+            static const uint8_t power[LEVELS] = {0, 10, 50, 100};
+
+            static void fail_safe(const char *what) {
+                gpio_put(HEATER, 0);
+                printf("failed: %s\n", what);
+                while (true) {
+                }
+            }
+
+            static void set_level(uint level) {
+                REQUIRE(level < LEVELS);
+                gpio_put(HEATER, power[level] > 0);
+                printf("level %u\n", level);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                gpio_init(HEATER);
+                gpio_set_dir(HEATER, GPIO_OUT);
+
+                while (true) {
+                    int key = getchar();
+                    if (key >= '0' && key <= '9') {
+                        set_level(key - '0');
+                    }
+                    if (key == '!') {
+                        fail_safe("test");
+                    }
+                }
+            }
+        hints:
+          - First the outputs, then the message, then an endless loop.
+          - The macro from the lesson works without the line number.
+          - "The first line of set_level is REQUIRE(level < LEVELS);"
+        check:
+          - wait: 20
+          - send: "2"
+          - prints: level 2
+          - lit: red
+            for: 20
+          - send: "7"
+          - prints: "failed: level < LEVELS"
+          - dark: red
+            for: 50
+          - send: "2"
+          - quiet: 50
+          - dark: red
+            for: 20

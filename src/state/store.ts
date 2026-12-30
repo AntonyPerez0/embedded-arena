@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { emptyBoard, readBoard, type Board } from "../circuit/board.ts";
 import { EXAMPLE } from "../worker/example.ts";
-import type { Language } from "../worker/protocol.ts";
+import type { Challenge, Language, Step } from "../content/schema.ts";
 
 export type Theme = "system" | "dark" | "light";
 export type State = {
@@ -14,7 +14,7 @@ export type State = {
   };
   /** The free workbench: what is on it, and the program in its editor. */
   bench: { board: Board; code: string; language: Language };
-  /** The learner's work on the course's challenges, by "step/challenge". A challenge that was never touched has none. */
+  /** The learner's work on the challenges of the course and the milestones of projects, by "step/challenge". A challenge that was never touched has none. */
   learn: Record<string, Work>;
 };
 /** `board` and `code` are as the learner left them. `hints` counts those that were revealed. */
@@ -79,7 +79,10 @@ export function patchBench(patch: Partial<State["bench"]>) {
 }
 
 const UNTOUCHED: Work = { done: false, hints: 0 };
-export const workOn = (s: State, key: string): Work => s.learn[key] ?? UNTOUCHED;
+export const workOn = (s: Pick<State, "learn">, key: string): Work => s.learn[key] ?? UNTOUCHED;
+/** Where the work on a step's challenge is kept. A milestone of a project has only one. */
+export const workKey = (step: Step, challenge: Challenge = step.challenges[0]) => `${step.id}/${challenge.id}`;
+export const isDone = (s: Pick<State, "learn">, step: Step) => step.challenges.every((challenge) => workOn(s, workKey(step, challenge)).done);
 
 export function patchWork(key: string, patch: Partial<Work>) {
   update((s) => ({ ...s, learn: { ...s.learn, [key]: { ...workOn(s, key), ...patch } } }));

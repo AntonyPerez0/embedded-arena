@@ -1,5 +1,6 @@
 // Drives the built site in Chromium the way a learner would. Each journey is an async function that throws when something is wrong.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { withSite } from "./serve.mjs";
@@ -90,6 +91,15 @@ async function runProgram(page, text) {
   await page.getByRole("button", { name: /run$/i }).click();
 }
 
+/** Puts the solution's program, as the page shows it, in the editor. */
+async function takeSolution(page) {
+  await page.getByRole("button", { name: "Show the solution" }).click();
+  const text = await page.getByRole("region", { name: "Solution" }).locator("pre").textContent();
+  await page.getByRole("textbox", { name: "Program" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText(text);
+}
+
 const reading = (page, led, pattern) => page.waitForFunction(
   ([led, source]) => new RegExp(source).test(document.querySelector(`[data-led="${led}"]`)?.textContent ?? ""), [led, pattern.source], { timeout: 60_000 });
 
@@ -148,7 +158,7 @@ const journeys = {
     await page.getByRole("button", { name: /Challenge 2/ }).click();
     await page.getByRole("list", { name: "Hints" }).getByRole("listitem").waitFor();
     await page.getByRole("link", { name: "Learn" }).first().click();
-    await page.getByText("1 of 83 steps done.").waitFor();
+    await page.getByText("1 of 128 steps done.").waitFor();
   },
   async "learn: write a program, have it judged, and do it on a phone in the light theme"(page, url) {
     await page.setViewportSize({ width: 360, height: 740 });
@@ -169,9 +179,70 @@ const journeys = {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), "the page is wider than the phone");
     await accessible(page, "step on a phone, light");
     await page.goto(`${url}/learn/`);
-    await page.getByText("1 of 83 steps done.").waitFor();
+    await page.getByText("1 of 128 steps done.").waitFor();
     await accessible(page, "learn, light");
     await page.goto(`${url}/learn/no-such-step/`);
+    await page.getByRole("heading", { name: "Page not found" }).waitFor();
+  },
+  async "learn: a C++ step is compiled as C++, and passes"(page, url) {
+    await openFlat(page, url);
+    await page.goto(`${url}/learn/references/`);
+    await check(page, /^Not yet\. The program printed "average 0"\./);
+    await takeSolution(page);
+    await check(page, /^Passed\./);
+  },
+  async "learn: priority inversion shows on the scope, and a mutex takes it away"(page, url) {
+    await openFlat(page, url);
+    await page.goto(`${url}/learn/priority-inversion/`);
+    await tool(page, "Oscilloscope");
+    await page.getByLabel("Time per division").selectOption({ label: "10 ms" });
+    await page.getByLabel("Mode").selectOption({ label: "Normal" });
+    await page.getByRole("button", { name: /^Run$/ }).click();
+    await shows(page, "[data-trigger]", /^Triggered$/);
+    await shows(page, '[data-channel="2"]', /peak to peak/);
+    await accessible(page, "priority inversion on the scope");
+    await check(page, /^Not yet\. GP2 was high for 4\d\.\d ms at one time\./);
+    await takeSolution(page);
+    await check(page, /^Passed\./);
+  },
+  async "projects: a milestone goes on from the learner's own work, and its firmware is saved for a real Pico"(page, url) {
+    await openFlat(page, url);
+    await page.getByRole("link", { name: "Projects" }).first().click();
+    await page.getByRole("heading", { level: 1, name: "Projects" }).waitFor();
+    assert.equal(await page.locator("main h2").count(), 5);
+    await accessible(page, "projects, dark");
+    await page.getByRole("link", { name: "Start: A light at a random time" }).click();
+    await page.getByText("Milestone 1 of 4").waitFor();
+    await check(page, "There is no red LED on the bench. Add one.");
+    await connect(page, "Resistor", "330 Ω", "e45", "e49");
+    await connect(page, "LED", "Red", "d49", "d50");
+    await connect(page, "Jumper wire", "Purple", "GP15", "a45");
+    await connect(page, "Jumper wire", "Black", "a50", "GND");
+    await takeSolution(page);
+    await page.keyboard.press("ControlOrMeta+Home");
+    await page.keyboard.insertText("// my own line\n");
+    await check(page, /^Passed\./);
+    await page.getByText("Done", { exact: true }).waitFor();
+    await accessible(page, "milestone");
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download UF2" }).click()]);
+    assert.equal(download.suggestedFilename(), "reaction-light.uf2");
+    const file = readFileSync(await download.path());
+    assert.equal(file.length % 512, 0);
+    assert.deepEqual([0, 4, 12, 28, 508].map((at) => file.readUInt32LE(at)), [0x0a324655, 0x9e5d5157, 0x10000000, 0xe48bff56, 0x0ab16f30]);
+    assert.equal(file.readUInt32LE(24), file.length / 512);
+    await page.getByText("Saved reaction-light.uf2. Hold BOOTSEL").waitFor();
+
+    await page.getByRole("link", { name: "Next milestone" }).click();
+    await page.getByRole("heading", { level: 1, name: "Measure the reaction" }).waitFor();
+    await page.getByRole("rowheader", { name: "Purple wire wire1" }).waitFor();
+    await page.locator(".cm-line").getByText("// my own line").waitFor();
+    // Another milestone, without the one before it, starts from the model solution.
+    await page.goto(`${url}/projects/motor-pid/`);
+    await page.getByRole("rowheader", { name: /motor1/ }).waitFor();
+    await page.getByRole("link", { name: "Projects" }).first().click();
+    await page.getByRole("link", { name: "Continue: Measure the reaction" }).waitFor();
+    await page.goto(`${url}/projects/no-such-milestone/`);
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
   },
   async "bench panel: wire an LED with the keyboard, run the blink and see it lit"(page, url) {

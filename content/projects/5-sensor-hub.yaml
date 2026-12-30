@@ -1,0 +1,687 @@
+id: sensor-hub
+title: Sensor hub on FreeRTOS
+summary: Several sensors, each with a task of its own, one task that prints, an alarm, and a watchdog that notices when one of them hangs.
+start:
+  bench:
+    - thermometer a28
+    - wire red 3V3 b28
+    - wire black GND b29
+    - wire yellow GP5 b30
+    - wire blue GP4 b31
+    - resistor 4700 c30 c34
+    - resistor 4700 c31 c35
+    - wire red b34 b35
+    - wire red c28 d34
+  code: |
+    #include <stdio.h>
+    #include "pico/stdlib.h"
+    #include "hardware/i2c.h"
+    #include "FreeRTOS.h"
+    #include "task.h"
+
+    #define SENSOR 0x48
+
+    int main(void) {
+        stdio_init_all();
+        i2c_init(i2c0, 100 * 1000);
+        gpio_set_function(4, GPIO_FUNC_I2C);
+        gpio_set_function(5, GPIO_FUNC_I2C);
+
+        while (true) {
+        }
+    }
+milestones:
+  - id: hub-climate
+    title: The first task
+    lesson: |
+      A hub reads several sensors, each at its own pace, reports what they say, and raises an alarm. In a super-loop these jobs would get in each other's way. With FreeRTOS each one gets a task.
+
+      The first task reads the temperature sensor, which is wired already. The I2C functions of the SDK wait for the bus, some hundred microseconds here. That is fine in a task. The others with a higher priority go on.
+
+      The period should be exact, so use `xTaskDelayUntil`.
+
+      `printf` needs a large stack. Give this task 512 words.
+    task: |
+      Create a task with the name `climate`. Every **200 ms** it reads the TMP102 and prints `temp 21.0 C`, or `no sensor` when it does not answer. Print the tenths without `float`.
+    solution:
+      bench:
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+        #include "FreeRTOS.h"
+        #include "task.h"
+
+        #define SENSOR 0x48
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        static void climate(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            while (true) {
+                int tenths;
+                if (read_temperature(&tenths)) {
+                    printf("temp %d.%d C\n", tenths / 10, tenths % 10);
+                } else {
+                    printf("no sensor\n");
+                }
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(200));
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(4, GPIO_FUNC_I2C);
+            gpio_set_function(5, GPIO_FUNC_I2C);
+            xTaskCreate(climate, "climate", 512, NULL, 2, NULL);
+            vTaskStartScheduler();
+        }
+    hints:
+      - The function read_temperature from the thermostat, or from module 16, works here as it is.
+      - "printf(\"temp %d.%d C\\n\", tenths / 10, tenths % 10);"
+      - "xTaskCreate(climate, \"climate\", 512, NULL, 2, NULL); then vTaskStartScheduler();"
+    check:
+      - prints: temp *
+        between: [15, 26]
+      - wait: 50
+      - task: climate
+        every: 200
+        for: 1000
+      - task: IDLE
+        share: [85, 100]
+        for: 400
+  - id: hub-queue
+    title: A second sensor, and one task that prints
+    lesson: |
+      If two tasks print, their lines can get mixed up. The better design: **one** task owns the console. The others send it messages through a **queue**.
+
+      A message says where it comes from, and what the value is:
+
+      ```c
+      typedef enum { TEMPERATURE, LIGHT } source_t;
+      typedef struct {
+          source_t source;
+          int value;
+      } message_t;
+      ```
+
+      The queue copies the whole struct, so the sender can go on using its variable at once.
+
+      What if the queue is full? A sensor's task should not have to wait for a slow console. With a waiting time of 0 the message is dropped, and the next one is on its way anyway. For a log this is right. For an order to stop the motor it would not be.
+
+      By the rate-monotonic rule, `light` with its 100 ms goes above `climate` with its 200 ms. The `logger` has the lowest priority. It prints when nobody else has anything to do.
+    task: |
+      Add a **light sensor**: 3V3, the LDR in rows 40 and 42, then 10 kΩ from row 42 to row 46 and GND, and row 42 to **GP26**. A task `light` reads it every **100 ms**. A task `logger` is the only one that prints, `light 1650 mV` and `temp 21.0 C`. Both sensors send to it through a queue.
+    solution:
+      bench:
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+        - ldr e40 e42
+        - resistor 10000 d42 d46
+        - wire red 3V3 a40
+        - wire green GP26 a42
+        - wire black GND a46
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+        #include "FreeRTOS.h"
+        #include "task.h"
+        #include "queue.h"
+        #include "hardware/adc.h"
+
+        #define SENSOR 0x48
+
+        typedef enum { TEMPERATURE, LIGHT } source_t;
+        typedef struct {
+            source_t source;
+            int value;
+        } message_t;
+
+        static QueueHandle_t messages;
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        static void send(source_t source, int value) {
+            message_t message = {source, value};
+            xQueueSend(messages, &message, 0);   // when it is full, this one is lost, and nobody waits
+        }
+
+        static void light(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            while (true) {
+                send(LIGHT, adc_read() * 3300 / 4096);
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+            }
+        }
+
+        static void climate(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            while (true) {
+                int tenths;
+                if (read_temperature(&tenths)) {
+                    send(TEMPERATURE, tenths);
+                }
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(200));
+            }
+        }
+
+        // The only task that prints.
+        static void logger(void *arg) {
+            (void)arg;
+            message_t message;
+            while (true) {
+                if (xQueueReceive(messages, &message, portMAX_DELAY) != pdTRUE) {
+                    continue;
+                }
+                switch (message.source) {
+                    case TEMPERATURE:
+                        printf("temp %d.%d C\n", message.value / 10, message.value % 10);
+                        break;
+                    case LIGHT:
+                        printf("light %d mV\n", message.value);
+                        break;
+                }
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(4, GPIO_FUNC_I2C);
+            gpio_set_function(5, GPIO_FUNC_I2C);
+            adc_init();
+            adc_gpio_init(26);
+            adc_select_input(0);
+            messages = xQueueCreate(16, sizeof(message_t));
+            xTaskCreate(light, "light", 256, NULL, 3, NULL);
+            xTaskCreate(climate, "climate", 256, NULL, 2, NULL);
+            xTaskCreate(logger, "logger", 512, NULL, 1, NULL);
+            vTaskStartScheduler();
+        }
+    hints:
+      - Create the queue in main, with room for 16 messages of sizeof(message_t).
+      - The logger waits with portMAX_DELAY. A switch on message.source chooses the line to print.
+      - "Priorities: light 3, climate 2, logger 1."
+    check:
+      - prints: light *
+        between: [300, 3200]
+      - prints: temp *
+        between: [15, 26]
+      - prints: light *
+      - prints: light *
+      - prints: temp *
+      - wait: 30
+      - task: light
+        every: 100
+        for: 600
+      - task: climate
+        every: 200
+        for: 1000
+      - task: logger
+        every: 100
+        for: 600
+      - press: ldr
+      - wait: 300
+      - task: IDLE
+        share: [85, 100]
+        for: 400
+  - id: hub-alarm
+    title: An alarm that comes first
+    lesson: |
+      Above 27 °C a lamp should come on, and stay on until somebody presses the button. An alarm must not wait behind log lines, so it gets a task with a high priority.
+
+      The task waits for two different events. A task notification has 32 bits, and each event can have one:
+
+      ```c
+      #define EVENT_WARM (1u << 0)
+      #define EVENT_BUTTON (1u << 1)
+
+      xTaskNotify(alarm_task, EVENT_WARM, eSetBits);                        // from a task
+      xTaskNotifyFromISR(alarm_task, EVENT_BUTTON, eSetBits, &woken);       // from a handler
+
+      uint32_t events;
+      xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);               // wait for any
+      ```
+
+      The button uses an interrupt, so that nobody has to ask it all the time.
+
+      Send the event only at the moment when it *gets* too warm. If you sent it with every reading, the lamp would come on again right after somebody has pressed the button.
+    task: |
+      Add a **red LED** with 330 Ω on GP15 and a **button** between GP14 and GND. A task `alarm` with a higher priority than all the others lights the LED when the temperature rises above **27.0 °C**. A press on the button switches it off. It stays off until the temperature has been lower and rises above 27.0 °C again.
+    solution:
+      bench:
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+        - ldr e40 e42
+        - resistor 10000 d42 d46
+        - wire red 3V3 a40
+        - wire green GP26 a42
+        - wire black GND a46
+        - resistor 330 e50 e54
+        - led red d54 d55
+        - wire orange GP15 a50
+        - wire black GND a55
+        - button e58
+        - wire white GP14 a58
+        - wire black GND j60
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+        #include "FreeRTOS.h"
+        #include "task.h"
+        #include "queue.h"
+        #include "hardware/adc.h"
+
+        #define SENSOR 0x48
+        #define LAMP 15
+        #define BUTTON 14
+        #define TOO_WARM 270   // tenths of a degree
+
+        typedef enum { TEMPERATURE, LIGHT } source_t;
+        typedef struct {
+            source_t source;
+            int value;
+        } message_t;
+
+        static QueueHandle_t messages;
+
+        #define EVENT_WARM (1u << 0)
+        #define EVENT_BUTTON (1u << 1)
+        static TaskHandle_t alarm_task;
+
+        static void on_button(uint pin, uint32_t events) {
+            (void)pin;
+            (void)events;
+            BaseType_t woken = pdFALSE;
+            xTaskNotifyFromISR(alarm_task, EVENT_BUTTON, eSetBits, &woken);
+            portYIELD_FROM_ISR(woken);
+        }
+
+        static void alarm_loop(void *arg) {
+            (void)arg;
+            while (true) {
+                uint32_t events;
+                xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
+                if (events & EVENT_BUTTON) {
+                    gpio_put(LAMP, 0);
+                } else if (events & EVENT_WARM) {
+                    gpio_put(LAMP, 1);
+                }
+            }
+        }
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        static void send(source_t source, int value) {
+            message_t message = {source, value};
+            xQueueSend(messages, &message, 0);   // when it is full, this one is lost, and nobody waits
+        }
+
+        static void light(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            while (true) {
+                send(LIGHT, adc_read() * 3300 / 4096);
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+            }
+        }
+
+        static void climate(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            bool was_warm = false;
+            while (true) {
+                int tenths;
+                if (read_temperature(&tenths)) {
+                    send(TEMPERATURE, tenths);
+                    if (tenths > TOO_WARM && !was_warm) {
+                        xTaskNotify(alarm_task, EVENT_WARM, eSetBits);
+                    }
+                    was_warm = tenths > TOO_WARM;
+                }
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(200));
+            }
+        }
+
+        // The only task that prints.
+        static void logger(void *arg) {
+            (void)arg;
+            message_t message;
+            while (true) {
+                if (xQueueReceive(messages, &message, portMAX_DELAY) != pdTRUE) {
+                    continue;
+                }
+                switch (message.source) {
+                    case TEMPERATURE:
+                        printf("temp %d.%d C\n", message.value / 10, message.value % 10);
+                        break;
+                    case LIGHT:
+                        printf("light %d mV\n", message.value);
+                        break;
+                }
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(4, GPIO_FUNC_I2C);
+            gpio_set_function(5, GPIO_FUNC_I2C);
+            adc_init();
+            adc_gpio_init(26);
+            adc_select_input(0);
+            gpio_init(LAMP);
+            gpio_set_dir(LAMP, GPIO_OUT);
+            gpio_init(BUTTON);
+            gpio_pull_up(BUTTON);
+            messages = xQueueCreate(16, sizeof(message_t));
+            xTaskCreate(light, "light", 256, NULL, 3, NULL);
+            xTaskCreate(climate, "climate", 256, NULL, 2, NULL);
+            xTaskCreate(logger, "logger", 512, NULL, 1, NULL);
+            xTaskCreate(alarm_loop, "alarm", 256, NULL, 4, &alarm_task);
+            gpio_set_irq_enabled_with_callback(BUTTON, GPIO_IRQ_EDGE_FALL, true, on_button);
+            vTaskStartScheduler();
+        }
+    hints:
+      - The task climate remembers whether the last reading was too warm, and only sends when that changes from no to yes.
+      - The handler ends in portYIELD_FROM_ISR(woken), as in module 25.
+      - In the alarm task, look at the button first. Whoever presses it wants quiet.
+    check:
+      - wait: 300
+      - dark: red
+      - press: thermometer
+      - lights: red
+        within: 7000
+      - wait: 300
+      - lit: red
+        for: 50
+      - press: button
+      - wait: 20
+      - dark: red
+        for: 700
+      - release: button
+      - release: thermometer
+      - wait: 5000
+      - dark: red
+      - press: thermometer
+      - lights: red
+        within: 7000
+      - task: light
+        every: 100
+        for: 500
+  - id: hub-watchdog
+    title: Notice when one hangs
+    lesson: |
+      Four tasks run now. If one of them stops, the others go on, and nobody notices that the light values are missing. A **supervisor** with a watchdog does.
+
+      As in module 25, each sensor's task sets a flag when it has done a round. The supervisor looks at all flags four times a second. Only when all are set does it clear them and feed the dog. With a limit of one second, a task may be late a few times before the chip resets.
+
+      A safety function that is never tried is a guess. So build in a way to test it: the character `h` on the console makes the light task hang. In a product you would leave that out of the release, or protect it.
+
+      Look at what the hub has become: a program of five tasks, in which each is a page long and does one thing. The rest is done by the kernel, the queue, and a clear rule about who may talk to whom.
+    task: |
+      At the start, print `hub started by power`, or `hub started by the watchdog` after a reset by the watchdog. A task `supervisor` feeds the watchdog, with a limit of **1000 ms**, only while **both** sensor tasks are alive. When an `h` arrives, the light task stops for good. The hub has to restart by itself within 1.5 seconds.
+    solution:
+      bench:
+        - thermometer a28
+        - wire red 3V3 b28
+        - wire black GND b29
+        - wire yellow GP5 b30
+        - wire blue GP4 b31
+        - resistor 4700 c30 c34
+        - resistor 4700 c31 c35
+        - wire red b34 b35
+        - wire red c28 d34
+        - ldr e40 e42
+        - resistor 10000 d42 d46
+        - wire red 3V3 a40
+        - wire green GP26 a42
+        - wire black GND a46
+        - resistor 330 e50 e54
+        - led red d54 d55
+        - wire orange GP15 a50
+        - wire black GND a55
+        - button e58
+        - wire white GP14 a58
+        - wire black GND j60
+      code: |
+        #include <stdio.h>
+        #include "pico/stdlib.h"
+        #include "hardware/i2c.h"
+        #include "FreeRTOS.h"
+        #include "task.h"
+        #include "queue.h"
+        #include "hardware/adc.h"
+        #include "hardware/watchdog.h"
+
+        #define SENSOR 0x48
+        #define LAMP 15
+        #define BUTTON 14
+        #define TOO_WARM 270   // tenths of a degree
+
+        typedef enum { TEMPERATURE, LIGHT } source_t;
+        typedef struct {
+            source_t source;
+            int value;
+        } message_t;
+
+        static QueueHandle_t messages;
+
+        #define EVENT_WARM (1u << 0)
+        #define EVENT_BUTTON (1u << 1)
+        static TaskHandle_t alarm_task;
+
+        static void on_button(uint pin, uint32_t events) {
+            (void)pin;
+            (void)events;
+            BaseType_t woken = pdFALSE;
+            xTaskNotifyFromISR(alarm_task, EVENT_BUTTON, eSetBits, &woken);
+            portYIELD_FROM_ISR(woken);
+        }
+
+        static void alarm_loop(void *arg) {
+            (void)arg;
+            while (true) {
+                uint32_t events;
+                xTaskNotifyWait(0, UINT32_MAX, &events, portMAX_DELAY);
+                if (events & EVENT_BUTTON) {
+                    gpio_put(LAMP, 0);
+                } else if (events & EVENT_WARM) {
+                    gpio_put(LAMP, 1);
+                }
+            }
+        }
+
+        static volatile bool light_alive;
+        static volatile bool climate_alive;
+        static volatile bool hang;   // for the test: the light sensor's task stops
+
+        static void supervisor(void *arg) {
+            (void)arg;
+            watchdog_enable(1000, true);
+            while (true) {
+                if (getchar_timeout_us(0) == 'h') {
+                    hang = true;
+                }
+                if (light_alive && climate_alive) {
+                    light_alive = false;
+                    climate_alive = false;
+                    watchdog_update();
+                }
+                vTaskDelay(pdMS_TO_TICKS(250));
+            }
+        }
+
+        // The temperature in tenths of a degree. False when the sensor does not answer.
+        static bool read_temperature(int *tenths) {
+            uint8_t reg = 0;
+            uint8_t data[2];
+            if (i2c_write_timeout_us(i2c0, SENSOR, &reg, 1, true, 2000) != 1 ||
+                i2c_read_timeout_us(i2c0, SENSOR, data, 2, false, 2000) != 2) {
+                return false;
+            }
+            int16_t raw = (int16_t)(data[0] << 8 | data[1]);
+            *tenths = (raw >> 4) * 10 / 16;
+            return true;
+        }
+
+        static void send(source_t source, int value) {
+            message_t message = {source, value};
+            xQueueSend(messages, &message, 0);   // when it is full, this one is lost, and nobody waits
+        }
+
+        static void light(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            while (true) {
+                send(LIGHT, adc_read() * 3300 / 4096);
+                if (hang) {
+                    vTaskSuspend(NULL);
+                }
+                light_alive = true;
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+            }
+        }
+
+        static void climate(void *arg) {
+            (void)arg;
+            TickType_t next = xTaskGetTickCount();
+            bool was_warm = false;
+            while (true) {
+                int tenths;
+                if (read_temperature(&tenths)) {
+                    send(TEMPERATURE, tenths);
+                    if (tenths > TOO_WARM && !was_warm) {
+                        xTaskNotify(alarm_task, EVENT_WARM, eSetBits);
+                    }
+                    was_warm = tenths > TOO_WARM;
+                }
+                climate_alive = true;
+                xTaskDelayUntil(&next, pdMS_TO_TICKS(200));
+            }
+        }
+
+        // The only task that prints.
+        static void logger(void *arg) {
+            (void)arg;
+            message_t message;
+            while (true) {
+                if (xQueueReceive(messages, &message, portMAX_DELAY) != pdTRUE) {
+                    continue;
+                }
+                switch (message.source) {
+                    case TEMPERATURE:
+                        printf("temp %d.%d C\n", message.value / 10, message.value % 10);
+                        break;
+                    case LIGHT:
+                        printf("light %d mV\n", message.value);
+                        break;
+                }
+            }
+        }
+
+        int main(void) {
+            stdio_init_all();
+            printf("hub started by %s\n", watchdog_enable_caused_reboot() ? "the watchdog" : "power");
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(4, GPIO_FUNC_I2C);
+            gpio_set_function(5, GPIO_FUNC_I2C);
+            adc_init();
+            adc_gpio_init(26);
+            adc_select_input(0);
+            gpio_init(LAMP);
+            gpio_set_dir(LAMP, GPIO_OUT);
+            gpio_init(BUTTON);
+            gpio_pull_up(BUTTON);
+            messages = xQueueCreate(16, sizeof(message_t));
+            xTaskCreate(light, "light", 256, NULL, 3, NULL);
+            xTaskCreate(climate, "climate", 256, NULL, 2, NULL);
+            xTaskCreate(logger, "logger", 512, NULL, 1, NULL);
+            xTaskCreate(alarm_loop, "alarm", 256, NULL, 4, &alarm_task);
+            gpio_set_irq_enabled_with_callback(BUTTON, GPIO_IRQ_EDGE_FALL, true, on_button);
+            xTaskCreate(supervisor, "supervisor", 256, NULL, 5, NULL);
+            vTaskStartScheduler();
+        }
+    hints:
+      - "One volatile bool for each sensor task. The supervisor checks both, clears both, and calls watchdog_update()."
+      - The supervisor can look for the h itself, with getchar_timeout_us(0), and set a flag that the light task sees.
+      - "watchdog_enable_caused_reboot() ? \"the watchdog\" : \"power\""
+    check:
+      - prints: hub started by power
+      - prints: light *
+      - prints: temp *
+      - task: light
+        every: 100
+        for: 2500
+      - send: h
+      - later: hub started by the watchdog
+        within: 1600
+      - wait: 100
+      - task: light
+        every: 100
+        for: 400
+      - task: climate
+        every: 200
+        for: 900

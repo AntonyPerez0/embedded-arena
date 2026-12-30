@@ -13,12 +13,14 @@ const routes = [
   { path: "/", page: lazyPage(() => import("./pages/Home")) },
   { path: "/learn", page: lazyPage(() => import("./pages/Learn")) },
   { path: "/learn/:step", page: lazyPage(() => import("./pages/Step")) },
+  { path: "/projects", page: lazyPage(() => import("./pages/Projects")) },
+  { path: "/projects/:step", page: lazyPage(() => import("./pages/Milestone")) },
   { path: "/bench", page: lazyPage(() => import("./pages/Bench")) },
   { path: "*", page: lazyPage(() => import("./pages/NotFound")) },
 ];
 
 /** The main navigation. Add a page here once it exists. */
-const NAV: [to: string, label: string][] = [["/learn", "Learn"], ["/bench", "Bench"]];
+const NAV: [to: string, label: string][] = [["/learn", "Learn"], ["/projects", "Projects"], ["/bench", "Bench"]];
 
 /** On navigation: scroll to the top and move keyboard and screen-reader focus to the new page's heading. */
 function RouteChange() {
@@ -93,7 +95,7 @@ function Header() {
 function Shell() {
   const { pathname } = useLocation();
   /** Pages that have a bench fill the window. */
-  const isBench = /^\/(bench|learn\/[^/]+)\/?$/.test(pathname);
+  const isBench = /^\/(bench|(learn|projects)\/[^/]+)\/?$/.test(pathname);
   return (
     <>
       <a className="skip-link" href="#main">Skip to content</a>

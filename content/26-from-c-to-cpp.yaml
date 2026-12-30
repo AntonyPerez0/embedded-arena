@@ -1,0 +1,467 @@
+number: 26
+phase: 7
+title: From C to C++
+summary: Classes, constructors, references, and objects that clean up after themselves.
+language: cpp
+steps:
+  - id: classes
+    title: Data and its functions together
+    lesson: |
+      Everything you know from C works in C++ too, with few exceptions. What C++ adds is help with organising it, and most of that help costs nothing at run time.
+
+      In C, a driver is a `struct` and some functions that take a pointer to it. In C++, a **class** holds both:
+
+      ```cpp
+      class Led {
+      public:
+          explicit Led(uint pin) : pin_(pin) {
+              gpio_init(pin_);
+              gpio_set_dir(pin_, GPIO_OUT);
+          }
+          void set(bool on) { gpio_put(pin_, on); }
+
+      private:
+          uint pin_;
+      };
+
+      Led red(15);
+      red.set(true);
+      ```
+
+      - `Led(uint pin)` is the **constructor**. It runs when an object is made, so nobody can forget to set the pin up. `: pin_(pin)` gives the member its first value.
+      - `private` members can only be used by the class's own functions. The compiler sees to it.
+      - `explicit` forbids turning a plain number into a `Led` by accident.
+
+      `red.set(true)` becomes the same machine code as `led_set(&red, true)` would in C.
+
+      One caution: an object *outside* of functions is constructed before `main`. For pins on this chip that is fine. In general, make objects that touch the hardware inside `main`.
+    challenges:
+      - id: blinker
+        task: |
+          `Led` can only be switched on and off. Add a member function `toggle()`, and use it so that **red** on GP15 flips every 100 ms and **green** on GP12 every second time, every 200 ms.
+        bench: &pair
+          - resistor 330 e25 e29
+          - led red d29 d30
+          - wire yellow GP15 a25
+          - wire black GND a30
+          - resistor 330 e35 e39
+          - led green d39 d40
+          - wire green GP12 a35
+          - wire black GND a40
+        code: |
+          #include "pico/stdlib.h"
+
+          class Led {
+          public:
+              explicit Led(uint pin) : pin_(pin) {
+                  gpio_init(pin_);
+                  gpio_set_dir(pin_, GPIO_OUT);
+              }
+              void set(bool on) { gpio_put(pin_, on); }
+
+          private:
+              uint pin_;
+          };
+
+          int main() {
+              Led red(15);
+              Led green(12);
+
+              for (int n = 0;; n++) {
+                  red.set(true);
+                  if (n % 2 == 0) {
+                      green.set(true);
+                  }
+                  sleep_ms(100);
+              }
+          }
+        solution:
+          bench: *pair
+          code: |
+            #include "pico/stdlib.h"
+
+            class Led {
+            public:
+                explicit Led(uint pin) : pin_(pin) {
+                    gpio_init(pin_);
+                    gpio_set_dir(pin_, GPIO_OUT);
+                }
+                void set(bool on) {
+                    on_ = on;
+                    gpio_put(pin_, on);
+                }
+                void toggle() { set(!on_); }
+
+            private:
+                uint pin_;
+                bool on_ = false;
+            };
+
+            int main() {
+                Led red(15);
+                Led green(12);
+
+                for (int n = 0;; n++) {
+                    red.toggle();
+                    if (n % 2 == 0) {
+                        green.toggle();
+                    }
+                    sleep_ms(100);
+                }
+            }
+        hints:
+          - The class has to remember whether the LED is on. Add a private member bool on_ = false.
+          - "void toggle() { set(!on_); } and let set remember the new state."
+        check:
+          - pattern: ["red+green 100", "green 100", "red 100", "off 100"]
+            times: 2
+  - id: references
+    title: References
+    lesson: |
+      When you pass an object to a function by value, the function gets a **copy**. For a struct of 40 bytes that costs time, and changes to the copy are lost.
+
+      In C you pass a pointer. C++ also has **references**: another name for an object that exists.
+
+      ```cpp
+      void add(Filter &filter, int sample) {   // works on the caller's filter
+          filter.sum += sample;
+      }
+
+      int average(const Filter &filter) {      // reads it, makes no copy
+          return filter.sum / filter.count;
+      }
+
+      add(my_filter, 12);                      // no & here
+      ```
+
+      A reference always refers to something. It cannot be null, and it cannot later be made to refer to something else. So the function does not have to check.
+
+      The habit to form:
+
+      - small things, up to two words, by value;
+      - larger things that are only read, by `const &`;
+      - things that the function changes, by `&`;
+      - things that may be missing, by pointer.
+    challenges:
+      - id: not-a-copy
+        task: |
+          `add` should put samples into the filter, but the average stays 0. The parameter is a **copy**. Repair both functions with references, so that it prints `average 20`.
+        bench: []
+        code: |
+          #include <cstdio>
+          #include "pico/stdlib.h"
+
+          struct Filter {
+              int samples[8] = {};
+              int count = 0;
+          };
+
+          void add(Filter filter, int sample) {
+              filter.samples[filter.count % 8] = sample;
+              filter.count++;
+          }
+
+          int average(Filter filter) {
+              if (filter.count == 0) {
+                  return 0;
+              }
+              int n = filter.count < 8 ? filter.count : 8;
+              int sum = 0;
+              for (int i = 0; i < n; i++) {
+                  sum += filter.samples[i];
+              }
+              return sum / n;
+          }
+
+          int main() {
+              stdio_init_all();
+              Filter filter;
+              add(filter, 10);
+              add(filter, 20);
+              add(filter, 30);
+              printf("average %d\n", average(filter));
+
+              while (true) {
+              }
+          }
+        solution:
+          bench: []
+          code: |
+            #include <cstdio>
+            #include "pico/stdlib.h"
+
+            struct Filter {
+                int samples[8] = {};
+                int count = 0;
+            };
+
+            void add(Filter &filter, int sample) {
+                filter.samples[filter.count % 8] = sample;
+                filter.count++;
+            }
+
+            int average(const Filter &filter) {
+                if (filter.count == 0) {
+                    return 0;
+                }
+                int n = filter.count < 8 ? filter.count : 8;
+                int sum = 0;
+                for (int i = 0; i < n; i++) {
+                    sum += filter.samples[i];
+                }
+                return sum / n;
+            }
+
+            int main() {
+                stdio_init_all();
+                Filter filter;
+                add(filter, 10);
+                add(filter, 20);
+                add(filter, 30);
+                printf("average %d\n", average(filter));
+
+                while (true) {
+                }
+            }
+        hints:
+          - One character is missing in the parameter list of add.
+          - average only reads, so it takes a const Filter &.
+        check:
+          - prints: average 20
+  - id: raii-pin
+    title: Cleaning up on every way out
+    lesson: |
+      Functions often have to undo something at the end: lower a pin, free a bus, give a lock back. With several `return`s it is easy to forget one of them.
+
+      C++ has a counterpart to the constructor, the **destructor**. Its name is the class's name with a `~`, and it runs when the object goes out of scope, on **whatever way** the program leaves the block:
+
+      ```cpp
+      class Busy {
+      public:
+          explicit Busy(uint pin) : pin_(pin) { gpio_put(pin_, 1); }
+          ~Busy() { gpio_put(pin_, 0); }
+          Busy(const Busy &) = delete;
+          Busy &operator=(const Busy &) = delete;
+
+      private:
+          uint pin_;
+      };
+
+      void work() {
+          Busy busy(15);          // the pin goes high
+          if (nothing_to_do()) {
+              return;             // and low, here
+          }
+          ...
+      }                           // or here
+      ```
+
+      This idea has the unwieldy name **RAII**, resource acquisition is initialisation. What it means: owning something and having an object are the same.
+
+      `= delete` forbids copies. Two objects that both lower the pin would be wrong.
+
+      Give the object a name. `Busy(15);` without one makes an object that is destroyed again at the end of the same line.
+    challenges:
+      - id: always-lowered
+        task: |
+          GP15 shows on the scope that `measure` is busy, which should never take longer than 5 ms. When the sensor has nothing new, `measure` returns early and leaves the pin high. Write the class `Busy` and use it, so that the pin is lowered on **every way out**.
+        bench: &busy
+          - probe scope.1 GP15
+        code: |
+          #include "pico/stdlib.h"
+
+          static bool sensor_has_news(int n) {
+              return n % 3 != 0;
+          }
+
+          static void measure(int n) {
+              gpio_put(15, 1);
+              busy_wait_us(500);
+              if (!sensor_has_news(n)) {
+                  return;
+              }
+              busy_wait_us(2000);
+              gpio_put(15, 0);
+          }
+
+          int main() {
+              gpio_init(15);
+              gpio_set_dir(15, GPIO_OUT);
+
+              for (int n = 0;; n++) {
+                  measure(n);
+                  sleep_ms(20);
+              }
+          }
+        solution:
+          bench: *busy
+          code: |
+            #include "pico/stdlib.h"
+
+            class Busy {
+            public:
+                explicit Busy(uint pin) : pin_(pin) { gpio_put(pin_, 1); }
+                ~Busy() { gpio_put(pin_, 0); }
+                Busy(const Busy &) = delete;
+                Busy &operator=(const Busy &) = delete;
+
+            private:
+                uint pin_;
+            };
+
+            static bool sensor_has_news(int n) {
+                return n % 3 != 0;
+            }
+
+            static void measure(int n) {
+                Busy busy(15);
+                busy_wait_us(500);
+                if (!sensor_has_news(n)) {
+                    return;
+                }
+                busy_wait_us(2000);
+            }
+
+            int main() {
+                gpio_init(15);
+                gpio_set_dir(15, GPIO_OUT);
+
+                for (int n = 0;; n++) {
+                    measure(n);
+                    sleep_ms(20);
+                }
+            }
+        hints:
+          - The class from the lesson fits as it is.
+          - In measure, make an object with a name in the first line, and take both gpio_put calls out.
+        check:
+          - wait: 10
+          - longest: GP15
+            below: 5
+            for: 300
+          - rhythm: GP15
+            every: 22
+            within: 1.5
+            for: 300
+  - id: raii-lock
+    title: A lock that gives itself back
+    lesson: |
+      The most useful place for RAII is a lock. A mutex that is not given back stops every task that wants it, for ever. With a **guard** it cannot be forgotten:
+
+      ```cpp
+      class Guard {
+      public:
+          explicit Guard(SemaphoreHandle_t mutex) : mutex_(mutex) {
+              xSemaphoreTake(mutex_, portMAX_DELAY);
+          }
+          ~Guard() { xSemaphoreGive(mutex_); }
+          Guard(const Guard &) = delete;
+          Guard &operator=(const Guard &) = delete;
+
+      private:
+          SemaphoreHandle_t mutex_;
+      };
+      ```
+
+      On a computer the standard library has `std::lock_guard` for this. Code reviews like it: one look at the first line of a block tells you that the lock is held to its end.
+
+      A pair of braces makes a block of its own, so you can also give a lock back early:
+
+      ```cpp
+      {
+          Guard guard(lock);
+          copy = shared;
+      }
+      print(copy);     // slow, and without the lock
+      ```
+    challenges:
+      - id: forgotten-lock
+        task: |
+          `log_value` leaves early for negative values, and keeps the lock. After that nobody can log any more. Use a **guard**. The program should go on printing for all values that are not negative.
+        bench: []
+        code: |
+          #include <cstdio>
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+          #include "semphr.h"
+
+          static SemaphoreHandle_t lock;
+
+          static void log_value(int value) {
+              xSemaphoreTake(lock, portMAX_DELAY);
+              if (value < 0) {
+                  return;
+              }
+              printf("value %d\n", value);
+              xSemaphoreGive(lock);
+          }
+
+          static void logger(void *) {
+              const int values[] = {5, -1, 7, -3, 9};
+              for (int value : values) {
+                  log_value(value);
+                  vTaskDelay(pdMS_TO_TICKS(20));
+              }
+              vTaskSuspend(nullptr);
+          }
+
+          int main() {
+              stdio_init_all();
+              lock = xSemaphoreCreateMutex();
+              xTaskCreate(logger, "logger", 512, nullptr, 1, nullptr);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include <cstdio>
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+            #include "semphr.h"
+
+            static SemaphoreHandle_t lock;
+
+            class Guard {
+            public:
+                explicit Guard(SemaphoreHandle_t mutex) : mutex_(mutex) { xSemaphoreTake(mutex_, portMAX_DELAY); }
+                ~Guard() { xSemaphoreGive(mutex_); }
+                Guard(const Guard &) = delete;
+                Guard &operator=(const Guard &) = delete;
+
+            private:
+                SemaphoreHandle_t mutex_;
+            };
+
+            static void log_value(int value) {
+                Guard guard(lock);
+                if (value < 0) {
+                    return;
+                }
+                printf("value %d\n", value);
+            }
+
+            static void logger(void *) {
+                const int values[] = {5, -1, 7, -3, 9};
+                for (int value : values) {
+                    log_value(value);
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                }
+                vTaskSuspend(nullptr);
+            }
+
+            int main() {
+                stdio_init_all();
+                lock = xSemaphoreCreateMutex();
+                xTaskCreate(logger, "logger", 512, nullptr, 1, nullptr);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Put the class Guard from the lesson above log_value.
+          - "The first line of log_value is Guard guard(lock); and neither Take nor Give is needed in it any more."
+        check:
+          - prints: value 5
+          - prints: value 7
+          - prints: value 9
+          - quiet: 100

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { flashImage, readSections } from "../../src/toolchain/elf.ts";
+import { findVariable, flashImage, readSections } from "../../src/toolchain/elf.ts";
 
 type Segment = { type: number; address: number; bytes: number[] };
 
@@ -88,4 +88,28 @@ test("finds sections by name, and one that only takes room in memory is empty", 
     expect([...found.get(".debug_str")!]).toEqual([4]);
     expect([...found.get(".bss")!]).toEqual([]);
   }
+});
+
+test("finds a variable by its whole name, and no function of that name", () => {
+  const names = "\0count\0counter\0";
+  const strtab = { name: ".strtab", type: 3, bytes: [...new TextEncoder().encode(names)] };
+  /** name, address, size, and what it is: 1 a variable, 2 a function. The upper bits say how it is linked. */
+  const symbol = (name: number, address: number, size: number, info: number) => {
+    const bytes = new Uint8Array(16);
+    const view = new DataView(bytes.buffer);
+    [name, address, size, info].forEach((value, i) => view.setUint32(4 * i, value, true));
+    return [...bytes];
+  };
+  const symtab = { name: ".symtab", type: 2, bytes: [...symbol(0, 0, 0, 0), ...symbol(1, 0x10000100, 20, 0x12), ...symbol(7, 0x20000010, 4, 0x11), ...symbol(1, 0x20000020, 160, 0x01)] };
+  const file = withSections([symtab, strtab]);
+  const larger = new Uint8Array(file.length + 4);
+  larger.set(file, 4);
+  for (const elf of [file, larger.subarray(4)]) {
+    expect(findVariable(elf, "count")).toEqual({ address: 0x20000020, size: 160 });
+    expect(findVariable(elf, "counter")).toEqual({ address: 0x20000010, size: 4 });
+    expect(findVariable(elf, "coun")).toBeUndefined();
+    expect(findVariable(elf, "other")).toBeUndefined();
+  }
+  expect(findVariable(withSections([symtab]), "count")).toBeUndefined();
+  expect(findVariable(withSections([strtab]), "count")).toBeUndefined();
 });

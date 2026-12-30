@@ -1,0 +1,509 @@
+number: 24
+phase: 6
+title: Queues, semaphores and mutexes
+summary: Passing data between tasks, sharing without damage, priority inversion on the scope, and deadlock.
+steps:
+  - id: queue
+    title: Hand it over in a queue
+    lesson: |
+      Two tasks that share a plain variable have a problem. The writer may write twice before the reader looks, and a value is lost. Or the reader looks twice, and takes one value for two.
+
+      A **queue** solves both. One task puts copies of values in at one end, another takes them out at the other, in the same order.
+
+      ```c
+      #include "queue.h"
+
+      QueueHandle_t readings = xQueueCreate(8, sizeof(int));   // room for 8
+
+      xQueueSend(readings, &value, portMAX_DELAY);
+
+      int got;
+      if (xQueueReceive(readings, &got, portMAX_DELAY) == pdTRUE) {
+          // use got
+      }
+      ```
+
+      The last argument says how long to wait when the queue is full, or empty. `portMAX_DELAY` means as long as it takes. A task that waits for a queue is blocked, so it costs nothing, and it wakes up when something arrives.
+
+      The queue also evens out differences in speed. How deep must it be? As deep as the longest burst that comes in while the reader is busy.
+    challenges:
+      - id: lose-nothing
+        task: |
+          `sensor` makes a burst of five numbers, 2 ms apart. `printer` looks at the shared variable every 20 ms, and misses most of them. Pass the numbers through a **queue**, so that 1, 2, 3, 4, 5 are printed, each once.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+          #include "queue.h"
+
+          static volatile int latest;
+
+          static void sensor(void *arg) {
+              (void)arg;
+              for (int n = 1;; n++) {
+                  latest = n;
+                  vTaskDelay(pdMS_TO_TICKS(n % 5 == 0 ? 300 : 2));
+              }
+          }
+
+          static void printer(void *arg) {
+              (void)arg;
+              while (true) {
+                  printf("got %d\n", latest);
+                  vTaskDelay(pdMS_TO_TICKS(20));
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              xTaskCreate(sensor, "sensor", 256, NULL, 2, NULL);
+              xTaskCreate(printer, "printer", 512, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+            #include "queue.h"
+
+            static QueueHandle_t readings;
+
+            static void sensor(void *arg) {
+                (void)arg;
+                for (int n = 1;; n++) {
+                    xQueueSend(readings, &n, portMAX_DELAY);
+                    vTaskDelay(pdMS_TO_TICKS(n % 5 == 0 ? 300 : 2));
+                }
+            }
+
+            static void printer(void *arg) {
+                (void)arg;
+                int got;
+                while (true) {
+                    if (xQueueReceive(readings, &got, portMAX_DELAY) == pdTRUE) {
+                        printf("got %d\n", got);
+                        vTaskDelay(pdMS_TO_TICKS(20));
+                    }
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                readings = xQueueCreate(8, sizeof(int));
+                xTaskCreate(sensor, "sensor", 256, NULL, 2, NULL);
+                xTaskCreate(printer, "printer", 512, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Create the queue in main, before the tasks, and keep its handle in a static variable.
+          - The sensor sends the address of n. The printer receives into a variable of its own.
+        check:
+          - prints: got 1
+          - prints: got 2
+          - prints: got 3
+          - prints: got 4
+          - prints: got 5
+          - quiet: 100
+          - prints: got 6
+  - id: mutex
+    title: One at a time
+    lesson: |
+      Some things only one task may use at a time: a display, a bus, a group of variables that belong together. A **mutex** guards such a thing. The name comes from mutual exclusion. A task takes the mutex, uses the thing and gives the mutex back. Another task that wants it in the meantime is blocked until then.
+
+      ```c
+      #include "semphr.h"
+
+      SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+
+      xSemaphoreTake(lock, portMAX_DELAY);
+      // only one task at a time gets here
+      xSemaphoreGive(lock);
+      ```
+
+      Switching the interrupts off, as in the module about interrupts, would also work. But it stops *everything*. A mutex stops only those who want the same thing, so you may hold it for longer.
+
+      Two rules. Hold it as briefly as you can, and give it back on every way out of the function.
+    challenges:
+      - id: safe-transfer
+        task: |
+          Two tasks move money between two accounts, and `audit` adds the accounts up. The sum should always be 1000. But a task is often stopped halfway through a transfer, and the audit finds a wrong sum. Guard the accounts with a **mutex**, in `transfer` and in `audit`, so that it prints `wrong 0`.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+          #include "semphr.h"
+
+          static volatile int a = 500;
+          static volatile int b = 500;
+
+          static void transfer(int amount) {
+              int old_a = a;
+              int old_b = b;
+              a = old_a - amount;
+              busy_wait_us(200);   // the database is slow
+              b = old_b + amount;
+          }
+
+          static void mover(void *arg) {
+              int amount = (int)arg;
+              while (true) {
+                  transfer(amount);
+                  transfer(-amount);
+              }
+          }
+
+          static void audit(void *arg) {
+              (void)arg;
+              int wrong = 0;
+              for (int n = 0; n < 100; n++) {
+                  vTaskDelay(pdMS_TO_TICKS(3));
+                  if (a + b != 1000) {
+                      wrong++;
+                  }
+              }
+              printf("wrong %d\n", wrong);
+              vTaskSuspend(NULL);
+          }
+
+          int main(void) {
+              stdio_init_all();
+              xTaskCreate(mover, "mover 1", 256, (void *)10, 1, NULL);
+              xTaskCreate(mover, "mover 2", 256, (void *)25, 1, NULL);
+              xTaskCreate(audit, "audit", 512, NULL, 2, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+            #include "semphr.h"
+
+            static volatile int a = 500;
+            static volatile int b = 500;
+            static SemaphoreHandle_t lock;
+
+            static void transfer(int amount) {
+                xSemaphoreTake(lock, portMAX_DELAY);
+                int old_a = a;
+                int old_b = b;
+                a = old_a - amount;
+                busy_wait_us(200);   // the database is slow
+                b = old_b + amount;
+                xSemaphoreGive(lock);
+            }
+
+            static void mover(void *arg) {
+                int amount = (int)arg;
+                while (true) {
+                    transfer(amount);
+                    transfer(-amount);
+                }
+            }
+
+            static void audit(void *arg) {
+                (void)arg;
+                int wrong = 0;
+                for (int n = 0; n < 100; n++) {
+                    vTaskDelay(pdMS_TO_TICKS(3));
+                    xSemaphoreTake(lock, portMAX_DELAY);
+                    if (a + b != 1000) {
+                        wrong++;
+                    }
+                    xSemaphoreGive(lock);
+                }
+                printf("wrong %d\n", wrong);
+                vTaskSuspend(NULL);
+            }
+
+            int main(void) {
+                stdio_init_all();
+                lock = xSemaphoreCreateMutex();
+                xTaskCreate(mover, "mover 1", 256, (void *)10, 1, NULL);
+                xTaskCreate(mover, "mover 2", 256, (void *)25, 1, NULL);
+                xTaskCreate(audit, "audit", 512, NULL, 2, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Create the mutex in main before the tasks start.
+          - Take it before the first line that reads an account, and give it after the last line that writes one.
+          - The audit reads both accounts, so it needs the mutex too.
+        check:
+          - prints: wrong 0
+  - id: priority-inversion
+    title: Priority inversion, on the scope
+    lesson: |
+      In 1997 the Mars Pathfinder lander kept resetting itself. The cause was in its scheduling, and you can see it here on the oscilloscope.
+
+      Three tasks, and one lock:
+
+      1. `low` takes the lock for a short piece of work.
+      2. `high` wakes up and wants the same lock. It has to wait for `low`. That is normal.
+      3. `medium` wakes up. It does not want the lock, but it is above `low`, so it cuts in, and works for a long time.
+
+      Now `high` waits for `low`, and `low` waits for `medium`. The task with the highest priority waits for one in the middle, that has nothing to do with it. This is **priority inversion**.
+
+      The cure is **priority inheritance**: while `high` waits for the lock, whoever holds it runs with the priority of `high`. Then `medium` cannot cut in, and the lock is soon free.
+
+      In FreeRTOS a **mutex** does this. A **binary semaphore** does not, though it can be used as a lock in the same way. It is made for signals, from one task to another. That is the difference between the two.
+
+      The Pathfinder engineers switched inheritance on, by radio, and the resets stopped.
+    challenges:
+      - id: inherit
+        task: |
+          GP2 is high while `high` waits for the lock, and GP3 while `medium` works. Both are on the scope: run the program with 10 ms per division, and find the inversion. Then change **one line**, so that `high` never waits for more than 8 ms.
+        bench: &scope
+          - probe scope.1 GP2
+          - probe scope.2 GP3
+        code: |
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+          #include "semphr.h"
+
+          static SemaphoreHandle_t lock;
+
+          static void low(void *arg) {
+              (void)arg;
+              TickType_t next = xTaskGetTickCount();
+              while (true) {
+                  xSemaphoreTake(lock, portMAX_DELAY);
+                  busy_wait_us(5000);
+                  xSemaphoreGive(lock);
+                  xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+              }
+          }
+
+          static void medium(void *arg) {
+              (void)arg;
+              TickType_t next = xTaskGetTickCount();
+              while (true) {
+                  vTaskDelay(pdMS_TO_TICKS(3));
+                  gpio_put(3, 1);
+                  busy_wait_us(40000);
+                  gpio_put(3, 0);
+                  xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+              }
+          }
+
+          static void high(void *arg) {
+              (void)arg;
+              TickType_t next = xTaskGetTickCount();
+              while (true) {
+                  vTaskDelay(pdMS_TO_TICKS(2));
+                  gpio_put(2, 1);
+                  xSemaphoreTake(lock, portMAX_DELAY);
+                  gpio_put(2, 0);
+                  busy_wait_us(1000);
+                  xSemaphoreGive(lock);
+                  xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+              }
+          }
+
+          int main(void) {
+              gpio_init_mask(1u << 2 | 1u << 3);
+              gpio_set_dir_out_masked(1u << 2 | 1u << 3);
+              lock = xSemaphoreCreateBinary();
+              xSemaphoreGive(lock);
+              xTaskCreate(low, "low", 256, NULL, 1, NULL);
+              xTaskCreate(medium, "medium", 256, NULL, 2, NULL);
+              xTaskCreate(high, "high", 256, NULL, 3, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: *scope
+          code: |
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+            #include "semphr.h"
+
+            static SemaphoreHandle_t lock;
+
+            static void low(void *arg) {
+                (void)arg;
+                TickType_t next = xTaskGetTickCount();
+                while (true) {
+                    xSemaphoreTake(lock, portMAX_DELAY);
+                    busy_wait_us(5000);
+                    xSemaphoreGive(lock);
+                    xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+                }
+            }
+
+            static void medium(void *arg) {
+                (void)arg;
+                TickType_t next = xTaskGetTickCount();
+                while (true) {
+                    vTaskDelay(pdMS_TO_TICKS(3));
+                    gpio_put(3, 1);
+                    busy_wait_us(40000);
+                    gpio_put(3, 0);
+                    xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+                }
+            }
+
+            static void high(void *arg) {
+                (void)arg;
+                TickType_t next = xTaskGetTickCount();
+                while (true) {
+                    vTaskDelay(pdMS_TO_TICKS(2));
+                    gpio_put(2, 1);
+                    xSemaphoreTake(lock, portMAX_DELAY);
+                    gpio_put(2, 0);
+                    busy_wait_us(1000);
+                    xSemaphoreGive(lock);
+                    xTaskDelayUntil(&next, pdMS_TO_TICKS(100));
+                }
+            }
+
+            int main(void) {
+                gpio_init_mask(1u << 2 | 1u << 3);
+                gpio_set_dir_out_masked(1u << 2 | 1u << 3);
+                lock = xSemaphoreCreateMutex();
+                xSemaphoreGive(lock);
+                xTaskCreate(low, "low", 256, NULL, 1, NULL);
+                xTaskCreate(medium, "medium", 256, NULL, 2, NULL);
+                xTaskCreate(high, "high", 256, NULL, 3, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - On the scope, GP2 stays high for as long as GP3 does. The task high waits for medium.
+          - Which kind of lock lends its holder the priority of the one who waits?
+          - "lock = xSemaphoreCreateMutex(); The line after it may stay, or go: a new mutex is free already."
+        check:
+          - wait: 20
+          - longest: GP2
+            below: 8
+            for: 500
+          - task: high
+            share: [0, 3]
+            for: 300
+          - task: medium
+            share: [35, 45]
+            for: 300
+  - id: deadlock
+    title: Deadlock
+    lesson: |
+      `one` holds lock A and wants lock B. `two` holds lock B and wants lock A. Both wait for ever. This is a **deadlock**. Nothing crashes, and there is no message. A part of the system just stands still.
+
+      It needs four things at once: things that only one may use, tasks that hold one while they wait for the next, no way to take a lock away from somebody, and a circle of those who wait. Break one, and it cannot happen.
+
+      The simplest to break is the circle: **everyone takes the locks in the same order.** If A always comes before B, nobody can hold B and wait for A.
+
+      Further help: need only one lock at a time, or wait only for a limited time, and give back what you have when it runs out.
+
+      Deadlocks hide well, because they need bad timing. The program may run for days.
+    challenges:
+      - id: same-order
+        task: |
+          Two tasks need both the bus and the display. Each should print a line in every round, but they stand still for ever. Make both take the locks **in the same order**.
+        bench: []
+        code: |
+          #include <stdio.h>
+          #include "pico/stdlib.h"
+          #include "FreeRTOS.h"
+          #include "task.h"
+          #include "semphr.h"
+
+          static SemaphoreHandle_t bus;
+          static SemaphoreHandle_t display;
+
+          static void one(void *arg) {
+              (void)arg;
+              while (true) {
+                  xSemaphoreTake(bus, portMAX_DELAY);
+                  vTaskDelay(pdMS_TO_TICKS(5));
+                  xSemaphoreTake(display, portMAX_DELAY);
+                  printf("one\n");
+                  xSemaphoreGive(display);
+                  xSemaphoreGive(bus);
+                  vTaskDelay(pdMS_TO_TICKS(50));
+              }
+          }
+
+          static void two(void *arg) {
+              (void)arg;
+              while (true) {
+                  xSemaphoreTake(display, portMAX_DELAY);
+                  vTaskDelay(pdMS_TO_TICKS(5));
+                  xSemaphoreTake(bus, portMAX_DELAY);
+                  printf("two\n");
+                  xSemaphoreGive(bus);
+                  xSemaphoreGive(display);
+                  vTaskDelay(pdMS_TO_TICKS(50));
+              }
+          }
+
+          int main(void) {
+              stdio_init_all();
+              bus = xSemaphoreCreateMutex();
+              display = xSemaphoreCreateMutex();
+              xTaskCreate(one, "one", 512, NULL, 2, NULL);
+              xTaskCreate(two, "two", 512, NULL, 1, NULL);
+              vTaskStartScheduler();
+          }
+        solution:
+          bench: []
+          code: |
+            #include <stdio.h>
+            #include "pico/stdlib.h"
+            #include "FreeRTOS.h"
+            #include "task.h"
+            #include "semphr.h"
+
+            static SemaphoreHandle_t bus;
+            static SemaphoreHandle_t display;
+
+            static void one(void *arg) {
+                (void)arg;
+                while (true) {
+                    xSemaphoreTake(bus, portMAX_DELAY);
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                    xSemaphoreTake(display, portMAX_DELAY);
+                    printf("one\n");
+                    xSemaphoreGive(display);
+                    xSemaphoreGive(bus);
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                }
+            }
+
+            static void two(void *arg) {
+                (void)arg;
+                while (true) {
+                    xSemaphoreTake(bus, portMAX_DELAY);
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                    xSemaphoreTake(display, portMAX_DELAY);
+                    printf("two\n");
+                    xSemaphoreGive(display);
+                    xSemaphoreGive(bus);
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                }
+            }
+
+            int main(void) {
+                stdio_init_all();
+                bus = xSemaphoreCreateMutex();
+                display = xSemaphoreCreateMutex();
+                xTaskCreate(one, "one", 512, NULL, 2, NULL);
+                xTaskCreate(two, "two", 512, NULL, 1, NULL);
+                vTaskStartScheduler();
+            }
+        hints:
+          - Which lock does each task take first?
+          - Let two take the bus first, then the display.
+        check:
+          - prints: one
+          - prints: two
+          - prints: one
+          - prints: two
+          - prints: one
