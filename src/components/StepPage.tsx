@@ -1,15 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { marked } from "marked";
 import { Check, RotateCcw } from "lucide-react";
 import { CATALOG, KINDS, formatFarads, formatOhms, type Board } from "../circuit/board.ts";
 import { layout } from "../content/layout.ts";
 import type { Challenge, Language, Step } from "../content/schema.ts";
 import { Workbench } from "./Workbench";
+import { html } from "../lib/markdown.ts";
 import { useTitle } from "../lib/title";
 import { patchWork, useStore, workKey, workOn } from "../state/store";
 
-/** The course's own text, which may scroll sideways in its code blocks, so those take the keyboard's focus. */
-const html = (text: string) => ({ __html: marked.parse(text, { async: false }).replaceAll("<pre>", '<pre tabindex="0">') });
 const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /** A line of a bench file (src/content/layout.ts) in words. */

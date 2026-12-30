@@ -1,0 +1,231 @@
+kind: scope
+drills:
+  - id: frequency
+    prompt: A PWM pin. What is its **frequency**?
+    answer: 1 kHz
+    wrong: [200 Hz, 500 Hz, 5 kHz]
+    scope: { seconds: 0.0002, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "A square wave between 0 and 3.3 volts. From one rising edge to the next it is 5 divisions." }
+    proof:
+      measure: hertz
+      bench: [probe scope.1 GP15]
+      before: [{ wait: 50 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_clkdiv(7, 24.0f); pwm_set_wrap(7, 999); pwm_set_chan_level(7, PWM_CHAN_B, 500); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: "One period is 5 divisions of 0.2 ms, which is 1 ms. The frequency is one divided by the period: 1 / 1 ms = 1 kHz."
+  - id: duty
+    prompt: This pin dims an LED. What is the **duty cycle**, the share of the time that it is high?
+    answer: 25 %
+    wrong: [10 %, 50 %, 75 %]
+    scope: { seconds: 0.0005, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "A square wave. It is high for 1 division, low for 3, and starts again." }
+    proof:
+      measure: duty
+      bench: [probe scope.1 GP15]
+      before: [{ wait: 50 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_clkdiv(7, 24.0f); pwm_set_wrap(7, 1999); pwm_set_chan_level(7, PWM_CHAN_B, 500); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: The pin is high for 1 division out of a period of 4. That is a quarter, 25 %. You do not even need the time per division for it.
+  - id: servo-pulse
+    prompt: The signal line of a servo. Its arm follows the **length of the pulse**. How long is it?
+    answer: 1.5 ms
+    wrong: [0.5 ms, 3 ms, 15 ms]
+    scope: { seconds: 0.0005, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "One pulse. It goes up in the middle of the screen and comes down 3 divisions later." }
+    proof:
+      measure: width
+      bench: [probe scope.1 GP15]
+      before: [{ wait: 100 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_clkdiv(7, 24.0f); pwm_set_wrap(7, 19999); pwm_set_chan_level(7, PWM_CHAN_B, 1500); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: "The pulse is 3 divisions of 0.5 ms wide, so 1.5 ms. For a servo such as the SG90 that is the middle position. The next pulse comes after 20 ms, which is far outside this screen."
+  - id: amplitude
+    prompt: A signal behind a voltage divider. What is its **highest voltage**?
+    answer: 1.65 V
+    wrong: [0.33 V, 1 V, 3.3 V]
+    scope: { seconds: 0.0005, volts: [0.5, 1], shift: [-2, 0], level: 0.8, alt: "A square wave. Its low level is at the 0 volt mark, and its high level is 3.3 divisions above it." }
+    proof:
+      measure: high
+      bench: [resistor 1000 e25 e29, resistor 1000 d29 d33, wire yellow GP15 a25, wire black GND a33, probe scope.1 a29]
+      before: [{ wait: 50 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_clkdiv(7, 24.0f); pwm_set_wrap(7, 999); pwm_set_chan_level(7, PWM_CHAN_B, 500); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: The arrow at the left edge marks 0 V. The high level is 3.3 divisions above it, and each division is 0.5 V, so 1.65 V. Read the volts per division before you count.
+  - id: time-constant
+    prompt: A capacitor charges through a resistor from 0 to 3.3 V. The **time constant** is the time until it has 63 % of that, about 2.1 V. How long is it?
+    answer: 1 ms
+    wrong: [0.2 ms, 3 ms, 5 ms]
+    scope: { seconds: 0.001, volts: [0.5, 1], shift: [-3.5, 0], level: 0.1, alt: "A curve that starts to rise in the middle of the screen, steeply at first and then ever more slowly. After 1 division it is 4.2 divisions high, after 2 it is 5.7, and it ends at 6.6." }
+    proof:
+      measure: tau
+      bench: [resistor 10000 e25 e29, ceramic 1e-7 d29 d31, wire yellow GP15 a25, wire black GND a31, probe scope.1 a29]
+      before: [{ wait: 100 }]
+      program: |
+        int main(void) {
+            gpio_init(15); gpio_set_dir(15, GPIO_OUT);
+            while (true) { gpio_put(15, 1); sleep_ms(12); gpio_put(15, 0); sleep_ms(12); }
+        }
+    why: "2.1 V is 4.2 divisions of 0.5 V above the 0 V mark. The curve gets there 1 division after it starts to rise, and that is 1 ms. Here it is 10 kΩ × 100 nF. The curve looks full after about five time constants."
+  - id: bounce
+    prompt: A button between a pin and GND, with a pull-up. A learner presses it **once**. What does the screen show?
+    answer: The contacts bounce. A program that counts edges counts several presses.
+    wrong: ["The pull-up is missing, so the pin picks up noise.", The learner pressed the button several times., The button is broken and makes no lasting contact.]
+    scope: { seconds: 0.0005, volts: [1, 1], shift: [-1.5, 0], level: 1.5, falling: true, alt: "The voltage is high, then jumps between low and high several times within a few divisions, and then stays low." }
+    proof:
+      bench: [button e40, wire blue GP14 a40, wire black GND j42, probe scope.1 GP14]
+      before: [{ wait: 50 }, { press: button }, { wait: 30 }]
+      program: |
+        int main(void) { gpio_init(14); gpio_pull_up(14); while (true) {} }
+    why: "Metal contacts spring back a few times before they rest. All of it happens within a few milliseconds, far quicker than a finger. After that the line stays low, so the button is fine. Wait until the level has been the same for some 10 ms before you believe it."
+  - id: baud
+    prompt: A UART sends the letter U, whose bits are 0 and 1 in turn. What is the **baud rate**?
+    answer: 9600 baud
+    wrong: [1200 baud, 38400 baud, 115200 baud]
+    scope: { seconds: 0.0001, volts: [1, 1], shift: [-1.5, 0], level: 1.5, falling: true, alt: "The line goes up and down, and each level lasts about 1 division." }
+    proof:
+      measure: baud
+      bench: [probe scope.1 GP4]
+      before: [{ wait: 60 }]
+      program: |
+        #include "hardware/uart.h"
+        int main(void) {
+            uart_init(uart1, 9600);
+            gpio_set_function(4, GPIO_FUNC_UART);
+            while (true) { uart_putc_raw(uart1, 'U'); sleep_ms(10); }
+        }
+    why: "The shortest level is one bit. It lasts about one division, 0.1 ms, so about 10000 bits fit into a second. The standard rate near that is 9600 baud, where a bit takes 104 µs."
+  - id: delay
+    prompt: An event raises channel 1. The program answers by raising channel 2. **How long** does it take?
+    answer: 600 µs
+    wrong: [300 µs, 1.2 ms, 3 ms]
+    scope: { seconds: 0.0002, volts: [1, 1], shift: [0.2, -3.6], level: 1.5, alt: "Channel 1 goes up in the middle of the screen. Channel 2, drawn below it, goes up 3 divisions later." }
+    proof:
+      measure: delay
+      bench: [probe scope.1 GP14, probe scope.2 GP15]
+      before: [{ wait: 60 }]
+      program: |
+        int main(void) {
+            gpio_init(14); gpio_set_dir(14, GPIO_OUT);
+            gpio_init(15); gpio_set_dir(15, GPIO_OUT);
+            while (true) { gpio_put(14, 1); busy_wait_us(600); gpio_put(15, 1); sleep_ms(5); gpio_put(14, 0); gpio_put(15, 0); sleep_ms(5); }
+        }
+    why: "From one rising edge to the other it is 3 divisions of 0.2 ms, so 600 µs. That is how you measure how fast firmware reacts: raise a pin when the work is done, and look at the distance."
+  - id: slow-rise
+    prompt: A bus line that chips can only pull low. A resistor brings it back up. The program gets wrong bits. What is wrong?
+    answer: The pull-up resistor is too large for the line's capacitance.
+    wrong: [The pull-up resistor is too small., Two chips pull the line low at the same time., The supply voltage is too low.]
+    scope: { seconds: 0.0002, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "The voltage falls at once, but each rise is a long curve that takes about 2 divisions to come near 3.3 volts." }
+    proof:
+      bench: [resistor 10000 e25 e29, ceramic 1e-8 d29 d31, wire red 3V3 a25, wire yellow GP15 a35, resistor 330 c35 c29, wire black GND a31, probe scope.1 b29]
+      before: [{ wait: 60 }]
+      program: |
+        int main(void) {
+            gpio_init(15); gpio_disable_pulls(15);
+            while (true) { gpio_set_dir(15, GPIO_OUT); busy_wait_us(500); gpio_set_dir(15, GPIO_IN); busy_wait_us(500); }
+        }
+    why: "Falling is quick, because a transistor pulls. Rising is slow, because only the resistor fills the line's capacitance, and that takes R × C. Use a smaller resistor or a slower bus. A resistor that is too small shows as a low level that does not reach 0 V."
+  - id: glitch
+    prompt: This signal should go up **once each millisecond**. An interrupt counts its rising edges. What does the count say?
+    answer: Twice as many as it should, because of the narrow pulse in each period.
+    wrong: ["The right number, because the narrow pulse is too short to count.", Half as many as it should., "None, because the signal never reaches 3.3 V."]
+    scope: { seconds: 0.0002, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "A square wave that repeats every 5 divisions. While it is low there is one very narrow pulse up to the full voltage." }
+    proof:
+      bench: [probe scope.1 GP15]
+      before: [{ wait: 60 }]
+      program: |
+        int main(void) {
+            gpio_init(15); gpio_set_dir(15, GPIO_OUT);
+            while (true) { gpio_put(15, 1); busy_wait_us(500); gpio_put(15, 0); busy_wait_us(200); gpio_put(15, 1); busy_wait_us(12); gpio_put(15, 0); busy_wait_us(280); }
+        }
+    why: "The narrow pulse is a glitch. It lasts about 12 µs, which is hundreds of clock cycles, so the edge detector sees it as well as the wide one. Find out where it comes from before you filter it."
+  - id: coil-spike
+    prompt: "A MOSFET switches a motor that runs from 5 V. This is the voltage at the MOSFET's drain when it **switches off**. What is missing?"
+    answer: A diode across the motor, which gives its current a way round.
+    wrong: [A capacitor at the MOSFET's gate., A pull-down resistor at the gate., A supply with a higher current limit.]
+    scope: { seconds: 0.0001, volts: [20, 1], shift: [-3, 0], level: 15, alt: "The voltage is near 0, then shoots up almost 3 divisions, far above the 5 volts of the supply, and falls back." }
+    proof:
+      bench: [mosfet e40, motor e45 e46, supply 5 1 a45 GND, wire yellow GP15 a40, wire black GND a42, wire blue a41 a46, probe scope.1 b46]
+      before: [{ wait: 300 }]
+      program: |
+        int main(void) {
+            gpio_init(15); gpio_set_dir(15, GPIO_OUT);
+            while (true) { gpio_put(15, 1); sleep_ms(100); gpio_put(15, 0); sleep_ms(50); }
+        }
+    why: "The motor's coil wants its current to go on. With the MOSFET off there is no way for it, and the voltage rises until something gives. A flyback diode across the motor leads the current in a circle, and the peak stays about 1 V above the supply."
+  - id: diode-drop
+    prompt: Channel 1 is a pin of the Pico, and channel 2 is a point behind one part, with 10 kΩ from there to GND. Which part is it?
+    answer: A diode. It conducts in one direction and keeps about 0.6 V for itself.
+    wrong: [A large resistor. It delays the edges., A transistor to GND. It inverts the signal., A capacitor to GND. It smooths the signal.]
+    scope: { seconds: 0.0005, volts: [1, 1], shift: [0.2, -3.6], level: 1.5, alt: "Two square waves that go up and down at the same moments. Channel 1 reaches 3.3 divisions above its 0 volt mark, channel 2 only about 2.7." }
+    proof:
+      bench: [diode 1N4148 e25 e29, resistor 10000 d29 d33, wire yellow GP15 a25, wire black GND a33, probe scope.1 b25, probe scope.2 b29]
+      before: [{ wait: 50 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_clkdiv(7, 24.0f); pwm_set_wrap(7, 1999); pwm_set_chan_level(7, PWM_CHAN_B, 1000); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: Both channels change at the same time and in the same direction, with sharp edges. Only the height differs, by the forward voltage of a silicon diode. It is good to know this when a logic signal passes a diode, because less is left of its high level.
+  - id: handler-load
+    prompt: A handler raises a pin when it starts and lowers it when it ends. Which **share of the core's time** does it take?
+    answer: 20 %
+    wrong: [2 %, 40 %, 80 %]
+    scope: { seconds: 0.0005, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "Narrow pulses, one every 2 divisions. Each is a little less than half a division wide." }
+    proof:
+      measure: duty
+      bench: [probe scope.1 GP15]
+      before: [{ wait: 60 }]
+      program: |
+        static bool tick(repeating_timer_t *t) { (void)t; gpio_put(15, 1); busy_wait_us(200); gpio_put(15, 0); return true; }
+        int main(void) {
+            gpio_init(15); gpio_set_dir(15, GPIO_OUT);
+            repeating_timer_t timer;
+            add_repeating_timer_us(-1000, tick, NULL, &timer);
+            while (true) {}
+        }
+    why: "A pulse is about 0.4 divisions wide, 0.2 ms, and comes every 2 divisions, 1 ms. So the handler has the core for 0.2 / 1 = 20 % of the time. A spare pin and a scope are the simplest way to measure this, and they hardly disturb the program."
+  - id: filtered-pwm
+    prompt: Channel 1 is a PWM pin. Channel 2 is the same signal behind a resistor and a capacitor. Which **voltage** does channel 2 have?
+    answer: 1.32 V
+    wrong: [0.4 V, 2.2 V, 3.3 V]
+    scope: { seconds: 0.0001, volts: [1, 0.5], shift: [0.2, -3.6], level: 1.5, alt: "Channel 1 is a square wave that is high for 40 percent of the time. Channel 2 is an almost flat line, 2.6 divisions above its own 0 volt mark." }
+    proof:
+      measure: mean
+      bench: [resistor 10000 e25 e29, ceramic 1e-6 d29 d31, wire yellow GP15 a25, wire black GND a31, probe scope.1 b25, probe scope.2 b29]
+      before: [{ wait: 200 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_wrap(7, 2399); pwm_set_chan_level(7, PWM_CHAN_B, 960); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: "Channel 2 has 0.5 V per division, and its line is about 2.6 divisions above its mark: 1.3 V. That is 40 % of 3.3 V. The filter keeps the average of the PWM, which turns a digital pin into a slow analog output."
+  - id: inverter
+    prompt: Channel 1 is a pin of the Pico, and channel 2 is a point behind one part. Which part, connected how?
+    answer: A transistor to GND with a pull-up at its collector. It inverts the signal.
+    wrong: [A resistor and a capacitor. They delay the signal., A diode. It lets only one direction through., A voltage divider. It makes the signal smaller.]
+    scope: { seconds: 0.0005, volts: [1, 1], shift: [0.2, -3.6], level: 1.5, alt: "Two square waves of the same height. Whenever channel 1 is high, channel 2 is low, and the other way round." }
+    proof:
+      bench: [npn e40, wire black GND a40, resistor 10000 c33 c41, wire yellow GP15 a33, resistor 1000 c42 c46, wire red 3V3 a46, probe scope.1 b33, probe scope.2 b42]
+      before: [{ wait: 50 }]
+      program: |
+        int main(void) {
+            gpio_set_function(15, GPIO_FUNC_PWM);
+            pwm_set_clkdiv(7, 24.0f); pwm_set_wrap(7, 1999); pwm_set_chan_level(7, PWM_CHAN_B, 600); pwm_set_enabled(7, true);
+            while (true) {}
+        }
+    why: "When channel 1 is high, the transistor conducts and pulls channel 2 to GND. When it is low, the pull-up brings channel 2 to 3.3 V. The levels are swapped and not delayed or smaller. Remember it when a signal in your program seems to be the wrong way round."

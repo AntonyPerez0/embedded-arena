@@ -1,0 +1,188 @@
+kind: register
+drills:
+  - id: set-bit-6
+    prompt: What does `reg` hold at the end?
+    code: |
+      uint32_t reg = 0x0F;
+      reg |= 1u << 6;
+    answer: 0x4F
+    proof: { value: reg }
+    why: "`1u << 6` is `0x40`, one bit at position 6. OR sets that bit and leaves the others alone, so `0x0F` becomes `0x4F`."
+  - id: clear-bit-3
+    prompt: What does `reg` hold at the end?
+    code: |
+      uint32_t reg = 0xFF;
+      reg &= ~(1u << 3);
+    answer: 0xF7
+    proof: { value: reg }
+    why: "`~(1u << 3)` has every bit set except bit 3. AND keeps the bits where the mask is 1, so only bit 3 goes: `1111 1111` becomes `1111 0111`."
+  - id: toggle-all
+    prompt: What does `reg` hold at the end?
+    code: |
+      uint32_t reg = 0xA5;
+      reg ^= 0xFF;
+    answer: 0x5A
+    proof: { value: reg }
+    why: "XOR with 1 flips a bit, XOR with 0 keeps it. All eight low bits flip: `1010 0101` becomes `0101 1010`."
+  - id: replace-field
+    prompt: What does `ctrl` hold at the end?
+    code: |
+      uint32_t ctrl = 0x1234;
+      ctrl = (ctrl & ~(0xFu << 4)) | (0x9u << 4);
+    answer: 0x1294
+    proof: { value: ctrl }
+    why: The first half clears bits 4 to 7, which is the hex digit 3. The second half puts 9 there. This is how you change one field of a register and keep the rest.
+  - id: extract-field
+    prompt: What does `mode` hold?
+    code: |
+      uint32_t status = 0x0000B5C0;
+      uint32_t mode = (status >> 8) & 0x7;
+    answer: 5
+    proof: { value: mode }
+    why: "Shifting right by 8 gives `0xB5`. The mask `0x7` keeps the lowest three bits of the digit 5, `0101`, which is `101`, or 5."
+  - id: byte-shift
+    prompt: What does `reg` hold at the end?
+    code: |
+      uint8_t reg = 0x81;
+      reg = reg << 1;
+    answer: 0x02
+    proof: { value: reg }
+    why: The shift is done as an `int` and gives `0x102`. A `uint8_t` has room for eight bits, so the ninth is cut off and `0x02` is left.
+  - id: promoted-not
+    prompt: What does `mask` hold?
+    code: |
+      uint8_t low = 0x0F;
+      uint32_t mask = ~low;
+    answer: 0xFFFFFFF0
+    proof: { value: mask }
+    why: Before `~` works, `low` is promoted to a 32-bit `int`, `0x0000000F`. All 32 bits flip. Write `(uint8_t)~low` when you want `0xF0`.
+  - id: signed-shift
+    prompt: What does `value` hold? Give a decimal number.
+    code: |
+      int8_t raw = (int8_t)0xF0;
+      int value = raw >> 2;
+    answer: -4
+    proof: { value: value }
+    why: "`0xF0` as a signed byte is -16. This compiler shifts a negative number right by copying its sign bit in from the left, which divides by 4: -4. The C standard leaves that choice to the compiler."
+  - id: byte-sum
+    prompt: What does `sum` hold? Give a decimal number.
+    code: |
+      uint8_t a = 200;
+      uint8_t b = 100;
+      uint8_t sum = a + b;
+    answer: 44
+    proof: { value: sum }
+    why: The sum is 300, but a `uint8_t` goes only to 255. It keeps 300 modulo 256, which is 44.
+  - id: sio-set-toggle
+    prompt: These are the real output registers of the RP2040. What does `sio_hw->gpio_out` read at the end?
+    code: |
+      sio_hw->gpio_out = 0;
+      sio_hw->gpio_set = (1u << 2) | (1u << 3);
+      sio_hw->gpio_togl = (1u << 3) | (1u << 4);
+    answer: 0x14
+    proof: { value: sio_hw->gpio_out }
+    why: "`gpio_set` sets bits 2 and 3. `gpio_togl` then flips bit 3 off and bit 4 on. Bits 2 and 4 are left: `1 0100`, which is `0x14`."
+  - id: output-enable
+    prompt: No other pin is an output. What does `sio_hw->gpio_oe` read at the end?
+    code: |
+      gpio_init(15);
+      gpio_init(14);
+      gpio_set_dir(15, GPIO_OUT);
+      gpio_set_dir(14, GPIO_IN);
+    answer: 0x8000
+    proof: { value: sio_hw->gpio_oe }
+    why: "`gpio_oe` is the output enable register, with one bit for each pin. Only GP15 is an output, and `1 << 15` is `0x8000`."
+  - id: funcsel-pwm
+    prompt: The lowest five bits of a pin's control register choose what drives the pin. SPI is 1, UART 2, I2C 3, PWM 4, SIO 5. What does `func` hold?
+    code: |
+      gpio_init(15);
+      gpio_set_function(15, GPIO_FUNC_PWM);
+      uint32_t func = io_bank0_hw->io[15].ctrl & 0x1F;
+    answer: 4
+    proof: { value: func }
+    why: "`gpio_init` chooses SIO, which is 5, so that your program drives the pin. The next line hands the pin to the PWM block, which is 4. A pin has one function at a time."
+  - id: pwm-compare
+    prompt: The compare register of a PWM slice holds channel A in its low 16 bits and channel B in its high 16 bits. What does it read?
+    code: |
+      pwm_hw->slice[7].cc = 0;
+      pwm_set_chan_level(7, PWM_CHAN_B, 250);
+    answer: 0x00FA0000
+    proof: { value: "pwm_hw->slice[7].cc" }
+    why: 250 is `0xFA`. Channel B is the upper half, so the value stands 16 bits further left, `0x00FA0000`. Channel A stays 0.
+  - id: pwm-divider
+    prompt: The divider register of a PWM slice has a fraction in sixteenths in bits 0 to 3, and the whole part in bits 4 to 11. What does it read?
+    code: |
+      // divide the clock by 10 and 8/16
+      pwm_set_clkdiv_int_frac(7, 10, 8);
+    answer: 0xA8
+    proof: { value: "pwm_hw->slice[7].div" }
+    why: The whole part 10 is `0xA` and goes into bits 4 to 11. The fraction 8 goes into bits 0 to 3. Together they are `0xA8`, which divides by 10.5.
+  - id: atomic-aliases
+    prompt: "`hw_set_bits` and its two sisters write through the RP2040's atomic addresses. What does the scratch register read at the end?"
+    code: |
+      watchdog_hw->scratch[0] = 0xF0;
+      hw_clear_bits(&watchdog_hw->scratch[0], 0x30);
+      hw_xor_bits(&watchdog_hw->scratch[0], 0x81);
+    answer: 0x41
+    proof: { value: "watchdog_hw->scratch[0]" }
+    why: "Clearing `0x30` leaves `0xC0`. XOR with `0x81` flips bit 7 off and bit 0 on: `1100 0000` becomes `0100 0001`. Each of these is a single write, so no interrupt can come in between."
+  - id: systick-reload
+    prompt: SysTick counts down to 0 and starts again from its reload value. The core runs at 24 MHz. What does `systick_hw->rvr` hold for a tick each millisecond? Give a decimal number.
+    code: |
+      uint32_t hertz = 24000000;
+      systick_hw->rvr = hertz / 1000 - 1;
+    answer: 23999
+    proof: { value: systick_hw->rvr }
+    why: A millisecond is 24000 cycles. The counter passes through 0 as well, so counting from 23999 down to 0 takes 24000 cycles. Forgetting the `- 1` makes every tick one cycle too long.
+  - id: little-endian
+    prompt: What does `word` hold on the Pico?
+    code: |
+      uint8_t bytes[4] = {0x12, 0x34, 0x56, 0x78};
+      uint32_t word;
+      memcpy(&word, bytes, 4);
+    answer: 0x78563412
+    proof: { value: word }
+    why: The Cortex-M0+ is little-endian. The byte at the lowest address, `0x12`, is the lowest byte of the number, so it is written last.
+  - id: make-a-mask
+    prompt: What does `mask` hold?
+    code: |
+      uint32_t width = 5;
+      uint32_t shift = 3;
+      uint32_t mask = ((1u << width) - 1) << shift;
+    answer: 0xF8
+    proof: { value: mask }
+    why: "`1u << 5` is 32. Minus 1 is 31, which is five ones in a row, `0x1F`. Shifted left by 3 they stand in bits 3 to 7: `1111 1000`."
+  - id: precedence
+    prompt: The programmer wants to know if bit 1 is set. What does `hit` hold?
+    code: |
+      uint32_t status = 0x02;
+      uint32_t hit = status & 0x02 == 0x02;
+    answer: 0
+    proof: { value: hit }
+    why: "`==` binds tighter than `&`. So `0x02 == 0x02` comes first and is 1, and then `0x02 & 1` is 0. Write `(status & 0x02) == 0x02`. The compiler warns about this one."
+  - id: sensor-bytes
+    prompt: A temperature sensor sends its 12-bit value in two bytes, left-aligned. What does `raw` hold?
+    code: |
+      uint8_t high = 0x0B;
+      uint8_t low = 0xC0;
+      int raw = (high << 8 | low) >> 4;
+    answer: 0xBC
+    proof: { value: raw }
+    why: "The two bytes join to `0x0BC0`. The lowest four bits are not used, and shifting right by 4 drops them: `0x0BC`, or 188. With 0.0625 °C for each step that is 11.75 °C."
+  - id: sign-extension
+    prompt: What does `word` hold?
+    code: |
+      int8_t low = (int8_t)0x80;
+      uint16_t word = 0x1200 | low;
+    answer: 0xFF80
+    proof: { value: word }
+    why: "`low` is -128. Promoted to `int` it is `0xFFFFFF80`, with ones all the way up, and OR lets them overwrite the `0x12`. Keep raw bytes in `uint8_t`, and this cannot happen."
+  - id: wrapped-timer
+    prompt: A 32-bit timer overflowed between two readings. What does `elapsed` hold?
+    code: |
+      uint32_t start = 0xFFFFFFF0;
+      uint32_t now = 0x00000010;
+      uint32_t elapsed = now - start;
+    answer: 0x20
+    proof: { value: elapsed }
+    why: "From `0xFFFFFFF0` it is 16 steps to the overflow and 16 more to `0x10`, 32 in all. Unsigned subtraction wraps in the same way as the timer, so `now - start` is right even across an overflow. Comparing `now > start` is not."

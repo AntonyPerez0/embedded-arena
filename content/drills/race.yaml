@@ -1,0 +1,512 @@
+kind: race
+drills:
+  - id: lost-count
+    prompt: A timer interrupt calls `on_timer` while `add_all` runs. At the end some additions are missing. On which line do they get lost?
+    code: |
+      static volatile int count;
+
+      static void on_timer(void) {
+          count++;
+      }
+
+      static void add_all(void) {
+          for (int i = 0; i < 20000; i++) {
+              count++;   //!
+          }
+      }
+    fix: |2
+              uint32_t saved = save_and_disable_interrupts();
+              count++;
+              restore_interrupts(saved);
+    proof:
+      prints: lost 0
+      rig: &counting |
+        CODE
+        static volatile int ticks;
+        static bool tick(repeating_timer_t *t) { (void)t; ticks++; on_timer(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            add_all();
+            cancel_repeating_timer(&timer);
+            printf("lost %d\n", 20000 + ticks - count);
+            while (true) {}
+        }
+    why: "`count++` is a read, an addition and a write. When the interrupt comes between the read and the write, the loop writes its old value over the handler's. The handler itself is safe, because the loop cannot interrupt it. `volatile` does not make the three steps one."
+  - id: lost-flag
+    prompt: Each bit of `events` is a message from an interrupt. Now and then a `TIMER_EVENT` disappears, though nobody handled it. Which line loses it?
+    code: |
+      #define RX_EVENT    (1u << 0)
+      #define TIMER_EVENT (1u << 1)
+      static volatile uint32_t events;
+
+      static void on_timer(void) {
+          events |= TIMER_EVENT;
+      }
+
+      static void handle_rx(void) {
+          if (events & RX_EVENT) {
+              events &= ~RX_EVENT;   //!
+          }
+      }
+    fix: |2
+              uint32_t saved = save_and_disable_interrupts();
+              events &= ~RX_EVENT;
+              restore_interrupts(saved);
+    proof:
+      prints: lost 0
+      rig: |
+        CODE
+        static volatile int sent;
+        static bool tick(repeating_timer_t *t) { (void)t; sent++; on_timer(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            int got = 0;
+            for (int i = 0; i < 60000; i++) {
+                handle_rx();
+                uint32_t saved = save_and_disable_interrupts();
+                if (events & TIMER_EVENT) got++;
+                events = RX_EVENT;
+                restore_interrupts(saved);
+            }
+            cancel_repeating_timer(&timer);
+            if (events & TIMER_EVENT) got++;
+            printf("lost %d\n", sent - got);
+            while (true) {}
+        }
+    why: "`events &= ~RX_EVENT` reads all the bits, clears one, and writes all of them back. If the timer sets its bit in between, the write puts the old 0 there again. Changing different bits of one variable is still sharing the variable."
+  - id: torn-64
+    prompt: The handler adds to a 64-bit total. `read_total` sometimes returns a number that the total never had. Which line reads it?
+    code: |
+      static volatile uint64_t total;
+
+      static void on_block(uint64_t length) {
+          total += length;
+      }
+
+      static uint64_t read_total(void) {
+          return total;   //!
+      }
+    fix: |2
+          uint32_t saved = save_and_disable_interrupts();
+          uint64_t now = total;
+          restore_interrupts(saved);
+          return now;
+    proof:
+      prints: torn 0
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_block(0x100000001ull); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            int torn = 0;
+            for (int i = 0; i < 60000; i++) {
+                uint64_t now = read_total();
+                if ((uint32_t)now != (uint32_t)(now >> 32)) torn++;
+            }
+            printf("torn %d\n", torn);
+            while (true) {}
+        }
+    why: The core has 32-bit registers, and this read takes two halves. An interrupt between them gives you the low half from before and the high half from after. Reading a 32-bit variable is one step on this core, but a 64-bit one is not.
+  - id: torn-pair
+    prompt: The handler stores a new position each time. `distance` sometimes mixes two positions. Where does the mixing happen? Pick one of the lines.
+    code: |
+      static volatile int x, y;
+
+      static void on_sample(int new_x, int new_y) {
+          x = new_x;
+          y = new_y;
+      }
+
+      static int distance(void) {
+          int now_x = x;   //!
+          int now_y = y;   //!
+          return now_x - now_y;
+      }
+    fix: |2
+          uint32_t saved = save_and_disable_interrupts();
+          int now_x = x;
+          int now_y = y;
+          restore_interrupts(saved);
+    proof:
+      prints: mixed 0
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; static int n; n++; on_sample(n, n); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            int mixed = 0;
+            for (int i = 0; i < 60000; i++) if (distance() != 0) mixed++;
+            printf("mixed %d\n", mixed);
+            while (true) {}
+        }
+    why: Each read by itself is whole, but the two belong together. An interrupt after the first read gives an old `x` with a new `y`. Copy both with interrupts off, and calculate afterwards.
+  - id: buffer-reset
+    prompt: The handler puts bytes into `buffer`. Some that arrive while `process` is busy are never seen. Which line throws them away?
+    code: |
+      static volatile uint8_t buffer[64];
+      static volatile int length;
+
+      static void on_byte(uint8_t byte) {
+          if (length < 64) buffer[length++] = byte;
+      }
+
+      static void poll(void) {
+          if (length > 0) {
+              process(buffer, length);   //-
+              length = 0;                //!
+          }
+      }
+    fix: |2
+              uint8_t copy[64];
+              uint32_t saved = save_and_disable_interrupts();
+              int n = length;
+              for (int i = 0; i < n; i++) copy[i] = buffer[i];
+              length = 0;
+              restore_interrupts(saved);
+              process(copy, n);
+    proof:
+      prints: lost 0
+      rig: |
+        static volatile int sent, seen;
+        static void process(const volatile uint8_t *bytes, int count) { (void)bytes; seen += count; busy_wait_us(120); }
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; if (sent < 100) { sent++; on_byte(0x55); } return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            uint32_t start = time_us_32();
+            while (time_us_32() - start < 20000) poll();
+            printf("lost %d\n", sent - seen);
+            while (true) {}
+        }
+    why: "`process` was told how many bytes there were when it started. Bytes that came later raised `length`, and `length = 0` forgets them. Take the bytes and reset the length together, with interrupts off, then do the slow work on the copy."
+  - id: late-clear
+    prompt: The handler announces a new reading. Sometimes the last reading is never shown. Which line forgets it?
+    code: |
+      static volatile bool ready;
+      static volatile int reading;
+
+      static void on_reading(int value) {
+          reading = value;
+          ready = true;
+      }
+
+      static void poll(void) {
+          if (ready) {
+              show(reading);   //-
+              ready = false;   //!
+          }
+      }
+    fix: |2
+              ready = false;
+              show(reading);
+    proof:
+      prints: shown 2
+      rig: |
+        static volatile int shown;
+        static void show(int value) { shown = value; busy_wait_us(300); }
+        CODE
+        static int n;
+        static bool tick(repeating_timer_t *t) { (void)t; on_reading(++n); return n < 2; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-100, tick, NULL, &timer);
+            uint32_t start = time_us_32();
+            while (time_us_32() - start < 5000) poll();
+            printf("shown %d\n", shown);
+            while (true) {}
+        }
+    why: A reading that arrives during `show` sets `ready`, and then the last line clears it unseen. Clear the flag first. Then a reading that comes later sets it again, and the next round shows it.
+  - id: check-then-act
+    prompt: The handler and the main loop both take from `tokens`. It should never go below 0, and sometimes it does. Pick a line that takes part in the race.
+    code: |
+      static volatile int tokens;
+
+      static void on_timer(void) {
+          if (tokens > 0) tokens--;
+      }
+
+      static bool take(void) {
+          if (tokens > 0) {   //!
+              tokens--;       //!
+              return true;    //-
+          }                   //-
+          return false;
+      }
+    fix: |2
+          uint32_t saved = save_and_disable_interrupts();
+          bool got = tokens > 0;
+          if (got) tokens--;
+          restore_interrupts(saved);
+          if (got) return true;
+    proof:
+      prints: below zero 0
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_timer(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            int below = 0;
+            for (int i = 0; i < 60000; i++) {
+                tokens = 1;
+                take();
+                if (tokens < 0) below++;
+            }
+            printf("below zero %d\n", below);
+            while (true) {}
+        }
+    why: The check and the subtraction are two steps. When one token is left, the handler can take it after the check and before the subtraction, and the loop takes it a second time. Check and act in the same critical section.
+  - id: read-twice
+    prompt: The handler sets `period` to 0 when the wheel stops. `speed` checks for that, and still divides by 0 now and then. Which line reads the 0?
+    code: |
+      static volatile int period;
+
+      static void on_wheel(int micros) {
+          period = micros;
+      }
+
+      static int speed(void) {
+          if (period == 0) return 0;     //-
+          return divide(1000, period);   //!
+      }
+    fix: |2
+          int now = period;
+          if (now == 0) return 0;
+          return divide(1000, now);
+    proof:
+      prints: divided by zero 0
+      rig: |
+        static int zeros;
+        static int divide(int a, int b) { if (b == 0) { zeros++; return 0; } return a / b; }
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; static bool on; on = !on; on_wheel(on ? 10 : 0); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            for (int i = 0; i < 40000; i++) speed();
+            printf("divided by zero %d\n", zeros);
+            while (true) {}
+        }
+    why: "`period` is read twice: once for the check and once for the division. The handler can change it in between, so the value that you use is not the one that you checked. Copy it once, then work with the copy. That needs no critical section, because reading one `int` is a single step."
+  - id: publish-early
+    prompt: The main loop hands work to a handler. Sometimes the handler works on the old job. Which line comes too early?
+    code: |
+      static volatile int job;
+      static volatile bool pending;
+
+      static void on_timer(void) {
+          if (pending) {
+              pending = false;
+              run(job);
+          }
+      }
+
+      static void hand_over(int next) {
+          pending = true;   //!
+          job = next;       //-
+      }
+    fix: |2
+          job = next;
+          pending = true;
+    proof:
+      prints: old jobs 0
+      rig: |
+        static volatile int ran, expected, old;
+        static void run(int job) { ran = job; if (job != expected) old++; }
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_timer(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            for (int i = 1; i < 2000; i++) {
+                expected = i;
+                // The job comes at another moment between two interrupts each time.
+                for (volatile int k = 0; k < i % 97; k++) {}
+                hand_over(i);
+                while (ran != i && pending) {}
+            }
+            printf("old jobs %d\n", old);
+            while (true) {}
+        }
+    why: "`pending` tells the handler that `job` is complete. It is set before `job` is written, and a handler that comes right then runs the old job. Write the data first and the flag last. Both have to be `volatile`, or the compiler may swap them back."
+  - id: shared-port
+    prompt: The handler drives GP14 and the main loop GP15. Sometimes GP14 falls back to its old level. Which line does that?
+    code: |
+      static void on_timer(void) {
+          sio_hw->gpio_togl = 1u << 14;
+      }
+
+      static void light_on(void) {
+          sio_hw->gpio_out |= 1u << 15;   //!
+      }
+
+      static void light_off(void) {
+          sio_hw->gpio_clr = 1u << 15;
+      }
+    fix: |2
+          sio_hw->gpio_set = 1u << 15;
+    proof:
+      prints: fell back 0
+      rig: |
+        CODE
+        static volatile int wrong;
+        static bool tick(repeating_timer_t *t) {
+            (void)t;
+            static uint32_t level;
+            if ((sio_hw->gpio_out & (1u << 14)) != level) wrong++;
+            on_timer();
+            level = sio_hw->gpio_out & (1u << 14);
+            return true;
+        }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            for (int i = 0; i < 60000; i++) { light_on(); light_off(); }
+            printf("fell back %d\n", wrong);
+            while (true) {}
+        }
+    why: "`|=` reads the levels of all pins and writes all of them back. If the handler toggles GP14 in between, the write undoes it. The registers `gpio_set`, `gpio_clr` and `gpio_togl` change only the pins that you name, in one write."
+  - id: enabled-too-soon
+    prompt: "`report` needs both numbers from the same moment, so it switches interrupts off. They still differ sometimes. Which line lets the interrupt in?"
+    code: |
+      static volatile int a, b;
+
+      static void on_timer(void) { a++; b++; }
+
+      static int read_a(void) {
+          uint32_t saved = save_and_disable_interrupts();   //-
+          int now = a;                                      //-
+          __enable_irq();                                   //!
+          return now;
+      }
+
+      static int report(void) {
+          uint32_t saved = save_and_disable_interrupts();
+          int difference = read_a() - b;
+          restore_interrupts(saved);
+          return difference;
+      }
+    fix: |2
+          uint32_t saved = save_and_disable_interrupts();
+          int now = a;
+          restore_interrupts(saved);
+    proof:
+      prints: differed 0
+      rig: |
+        static inline void __enable_irq(void) { __asm volatile("cpsie i"); }
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_timer(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            int differed = 0;
+            for (int i = 0; i < 40000; i++) if (report() != 0) differed++;
+            printf("differed %d\n", differed);
+            while (true) {}
+        }
+    why: "`read_a` switches interrupts on at its end, though its caller had them off. The rest of the caller's critical section is then open. Always restore the state that you found, with `restore_interrupts(saved)`."
+  - id: two-tasks
+    prompt: Two FreeRTOS tasks call `deposit`. The scheduler can switch between them at any time. Which line loses money?
+    code: |
+      static int balance;
+
+      static void deposit(int amount) {
+          int now = balance;        //!
+          log_deposit(amount);      //-
+          balance = now + amount;   //!
+      }
+    fix: |2
+          log_deposit(amount);
+          taskENTER_CRITICAL();
+          balance += amount;
+          taskEXIT_CRITICAL();
+    proof:
+      prints: balance 200
+      rig: |
+        static void log_deposit(int amount) { (void)amount; busy_wait_us(300); }
+        CODE
+        static volatile int finished;
+        static void teller(void *arg) {
+            (void)arg;
+            for (int i = 0; i < 100; i++) deposit(1);
+            finished++;
+            vTaskDelete(NULL);
+        }
+        static void report(void *arg) {
+            (void)arg;
+            while (finished < 2) vTaskDelay(1);
+            printf("balance %d\n", balance);
+            vTaskDelete(NULL);
+        }
+        int main(void) {
+            stdio_init_all();
+            xTaskCreate(teller, "one", 256, NULL, 1, NULL);
+            xTaskCreate(teller, "two", 256, NULL, 1, NULL);
+            xTaskCreate(report, "report", 512, NULL, 2, NULL);
+            vTaskStartScheduler();
+        }
+    why: The balance is read into `now`, and written back later. If the other task deposits in between, its amount is overwritten. The slow log in the middle makes that likely. Do the slow part first, and change the balance in a short critical section or under a mutex.
+  - id: ring-used
+    prompt: The handler puts bytes into a ring buffer, and the main loop takes them out. After a while `used` is wrong. Which line breaks it?
+    code: |
+      static volatile uint8_t ring[16];
+      static volatile int head, tail, used;
+
+      static void on_byte(uint8_t byte) {
+          if (used == 16) return;
+          ring[head] = byte;
+          head = (head + 1) % 16;
+          used++;
+      }
+
+      static int take(void) {
+          if (used == 0) return -1;
+          int byte = ring[tail];
+          tail = (tail + 1) % 16;
+          used--;   //!
+          return byte;
+      }
+    fix: |2
+          uint32_t saved = save_and_disable_interrupts();
+          used--;
+          restore_interrupts(saved);
+    proof:
+      prints: wrong by 0
+      rig: |
+        CODE
+        static volatile int puts_done;
+        static bool tick(repeating_timer_t *t) { (void)t; int was = used; on_byte(1); if (used != was) puts_done++; return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-50, tick, NULL, &timer);
+            int taken = 0;
+            uint32_t start = time_us_32();
+            while (time_us_32() - start < 300000) {
+                while (take() >= 0) taken++;
+                // The bytes come at another moment of the loop each time.
+                static int round;
+                for (volatile int k = 0; k < 500 + round % 97; k++) {}
+                round++;
+            }
+            cancel_repeating_timer(&timer);
+            printf("wrong by %d\n", used - (puts_done - taken));
+            while (true) {}
+        }
+    why: "`head` belongs to the handler and `tail` to the main loop, which is safe. `used` is changed by both, and `used--` can lose the handler's `used++`. Many ring buffers leave `used` out and compare `head` with `tail`."

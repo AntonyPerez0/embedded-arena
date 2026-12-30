@@ -1,0 +1,345 @@
+kind: volatile
+drills:
+  - id: isr-flag
+    prompt: The interrupt fires, and `wait_for_press` still never returns. Which line needs to change?
+    code: |
+      static bool pressed;   //!
+
+      static void on_press(void) {
+          pressed = true;
+      }
+
+      static void wait_for_press(void) {
+          while (!pressed) {
+          }
+      }
+    fix: static volatile bool pressed;
+    proof:
+      prints: returned
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_press(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-1000, tick, NULL, &timer);
+            wait_for_press();
+            printf("returned\n");
+            while (true) {}
+        }
+    why: Nothing in the loop changes `pressed`, so the compiler reads it once and keeps the answer. `volatile` tells it that the variable can change behind its back, and that each read has to happen.
+  - id: tick-counter
+    prompt: "`on_tick` runs each millisecond. `delay_ticks` hangs. Which line needs to change?"
+    code: |
+      static uint32_t ticks;   //!
+
+      static void on_tick(void) {
+          ticks++;
+      }
+
+      static void delay_ticks(uint32_t n) {
+          uint32_t start = ticks;
+          while (ticks - start < n) {
+          }
+      }
+    fix: static volatile uint32_t ticks;
+    proof:
+      prints: returned
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_tick(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-1000, tick, NULL, &timer);
+            delay_ticks(5);
+            printf("returned\n");
+            while (true) {}
+        }
+    why: As far as the compiler can see, `ticks` is the same in every round, so `ticks - start` is always 0. It makes an endless loop of it. The counter is changed by an interrupt, so it has to be `volatile`.
+  - id: plain-register-pointer
+    prompt: The timer's register counts microseconds. The loop should wait for 100 of them, and hangs. Which line needs to change?
+    code: |
+      #define TIMERAWL_ADDRESS 0x40054028
+
+      static void wait_100(void) {
+          uint32_t *timer = (uint32_t *)TIMERAWL_ADDRESS;   //!
+          uint32_t start = *timer;
+          while (*timer - start < 100) {
+          }
+      }
+    fix: |2
+          volatile uint32_t *timer = (volatile uint32_t *)TIMERAWL_ADDRESS;
+    proof:
+      prints: returned
+      rig: &wait |
+        CODE
+        int main(void) {
+            stdio_init_all();
+            wait_100();
+            printf("returned\n");
+            while (true) {}
+        }
+    why: A register changes by itself, and the pointer has to say so. Without `volatile` the compiler treats the address as ordinary memory and reads it once.
+  - id: volatile-pointer
+    prompt: There is a `volatile`, and the loop hangs all the same. Which line has it in the wrong place?
+    code: |
+      #define TIMERAWL_ADDRESS 0x40054028
+
+      static void wait_100(void) {
+          uint32_t *volatile timer = (uint32_t *)TIMERAWL_ADDRESS;   //!
+          uint32_t *now = timer;                                     //-
+          uint32_t start = *now;
+          while (*now - start < 100) {
+          }
+      }
+    fix: |2
+          volatile uint32_t *timer = (volatile uint32_t *)TIMERAWL_ADDRESS;
+          volatile uint32_t *now = timer;
+    proof: { prints: returned, rig: *wait }
+    why: "Read a declaration from the name outwards. `uint32_t *volatile timer` is a volatile pointer to an ordinary number. The pointer never changes here. The number does, so the word belongs before the `*`: `volatile uint32_t *timer`."
+  - id: typedef-trap
+    prompt: Someone hid the pointer in a `typedef`. The loop hangs. Which line is wrong, though it looks right?
+    code: |
+      typedef uint32_t *reg_t;
+      #define TIMERAWL_ADDRESS 0x40054028
+
+      static void wait_100(void) {
+          volatile reg_t timer = (reg_t)TIMERAWL_ADDRESS;   //!
+          const reg_t now = timer;                          //-
+          uint32_t start = *now;
+          while (*now - start < 100) {
+          }
+      }
+    fix: |2
+          volatile uint32_t *now = (volatile uint32_t *)TIMERAWL_ADDRESS;
+    proof: { prints: returned, rig: *wait }
+    why: "`volatile` applies to the whole type `reg_t`, which is the pointer. So the pointer is volatile, and the register behind it is not. Do not hide a pointer in a `typedef`, or put `volatile` inside the `typedef`."
+  - id: dropped-by-parameter
+    prompt: The register is declared correctly in the SDK. `wait_change` hangs. Which line drops the `volatile`?
+    code: |
+      static void wait_change(const uint32_t *reg) {   //!
+          uint32_t first = *reg;
+          while (*reg == first) {
+          }
+      }
+
+      static void wait_for_timer(void) {
+          wait_change((const uint32_t *)&timer_hw->timerawl);
+      }
+    fix: "static void wait_change(const volatile uint32_t *reg) {"
+    proof:
+      prints: returned
+      rig: |
+        CODE
+        int main(void) {
+            stdio_init_all();
+            wait_for_timer();
+            printf("returned\n");
+            while (true) {}
+        }
+    why: The function promises to read ordinary memory, so its loop reads once. The parameter has to say `volatile`. The cast in the call only silences the compiler, which would have warned about the lost `volatile`. With the right parameter you can drop the cast.
+  - id: half-volatile
+    prompt: The handler moves `head`. The main loop waits until there is something to read, and hangs. Which line needs to change?
+    code: |
+      typedef struct {
+          int head;            //!
+          volatile int tail;
+      } ring_t;
+
+      static ring_t ring;
+
+      static void on_byte(void) { ring.head++; }
+
+      static void wait_for_byte(void) {
+          while (ring.head == 0) {
+          }
+      }
+    fix: |2
+          volatile int head;
+    proof:
+      prints: returned
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_byte(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-1000, tick, NULL, &timer);
+            ring.tail = 0;
+            wait_for_byte();
+            printf("returned\n");
+            while (true) {}
+        }
+    why: The wrong end is marked. The handler changes `head`, and the loop reads it, so that member needs the `volatile`. `tail` is changed only by the main loop, and needs none for the main loop's sake.
+  - id: copied-flag
+    prompt: "`done` is `volatile`, and `wait_done` hangs. Which line stops looking at it?"
+    code: |
+      static volatile bool done;
+
+      static void on_done(void) { done = true; }
+
+      static void wait_done(void) {
+          bool finished = done;   //!
+          while (!finished) {     //-
+          }
+      }
+    fix: |2
+          while (!done) {
+    proof:
+      prints: returned
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; on_done(); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-1000, tick, NULL, &timer);
+            wait_done();
+            printf("returned\n");
+            while (true) {}
+        }
+    why: "`volatile` makes sure that each read in your code happens. Here the code reads once, into a copy, and the loop looks only at the copy. Read `done` itself in the loop."
+  - id: empty-delay
+    prompt: This delay takes no time at all in the finished program. Which line needs to change?
+    code: |
+      static void delay(void) {
+          for (int i = 0; i < 20000; i++) {   //!
+          }
+      }
+    fix: |2
+          for (volatile int i = 0; i < 20000; i++) {
+    proof:
+      prints: it waited
+      rig: |
+        CODE
+        int main(void) {
+            stdio_init_all();
+            uint32_t start = time_us_32();
+            delay();
+            printf(time_us_32() - start > 1000 ? "it waited\n" : "no time passed\n");
+            while (true) {}
+        }
+    why: The loop has no effect that the compiler knows of, so it removes it. A `volatile` counter keeps the loop, because each access has to happen. How long it takes still depends on the compiler and the clock, so a timer, as in `busy_wait_us`, is the better cure.
+  - id: merged-writes
+    prompt: The pin should go up and down again. It stays up. Which line lets the compiler drop one of the writes?
+    code: |
+      #define PIN (1u << 15)
+
+      static void pulse(void) {
+          uint32_t *toggle = (uint32_t *)&sio_hw->gpio_togl;   //!
+          *toggle = PIN;
+          *toggle = PIN;
+      }
+    fix: |2
+          volatile uint32_t *toggle = &sio_hw->gpio_togl;
+    proof:
+      prints: the pin is 0
+      rig: |
+        CODE
+        int main(void) {
+            stdio_init_all();
+            sio_hw->gpio_clr = PIN;
+            pulse();
+            printf("the pin is %d\n", (sio_hw->gpio_out & PIN) != 0);
+            while (true) {}
+        }
+    why: Writing the same value twice to ordinary memory is a waste, so the compiler keeps only one write. For a register each write does something. `volatile` keeps every write, and their order.
+  - id: stale-sample
+    prompt: The handler stores samples. `change` always returns 0, though the samples differ. Which line needs to change?
+    code: |
+      static int sample;            //!
+      static volatile int number;
+
+      static void on_sample(int value) {
+          sample = value;
+          number++;
+      }
+
+      static int change(void) {
+          int before = sample;
+          int n = number;
+          while (number == n) {
+          }
+          return sample - before;
+      }
+    fix: static volatile int sample;
+    proof:
+      prints: change 5
+      rig: |
+        CODE
+        static bool tick(repeating_timer_t *t) { (void)t; static int n; n += 5; on_sample(n); return true; }
+        int main(void) {
+            stdio_init_all();
+            repeating_timer_t timer;
+            add_repeating_timer_us(-1000, tick, NULL, &timer);
+            printf("change %d\n", change());
+            while (true) {}
+        }
+    why: "`number` is volatile, so the loop ends. `sample` is not, and nothing here writes it, so the compiler uses its first value again and gets 0. A volatile flag does not protect the data beside it."
+  - id: dma-target
+    prompt: The DMA controller copies four bytes to `target`. The loop waits for the last one, and hangs. Which line needs to change?
+    code: |
+      static const uint8_t source[4] = {1, 2, 3, 4};
+      static uint8_t target[4];   //!
+
+      static void copy_and_wait(int channel, dma_channel_config *config) {
+          dma_channel_configure(channel, config, target, source, 4, true);
+          while (target[3] == 0) {
+          }
+      }
+    fix: static volatile uint8_t target[4];
+    proof:
+      prints: copied 4
+      rig: |
+        CODE
+        int main(void) {
+            stdio_init_all();
+            int channel = dma_claim_unused_channel(true);
+            dma_channel_config config = dma_channel_get_default_config(channel);
+            channel_config_set_transfer_data_size(&config, DMA_SIZE_8);
+            channel_config_set_read_increment(&config, true);
+            channel_config_set_write_increment(&config, true);
+            // Paced by the ADC, so that the bytes come a while after the loop has begun.
+            adc_init();
+            adc_fifo_setup(true, true, 4, false, false);
+            adc_set_clkdiv(47999);
+            channel_config_set_dreq(&config, DREQ_ADC);
+            adc_run(true);
+            copy_and_wait(channel, &config);
+            printf("copied %d\n", target[3]);
+            while (true) {}
+        }
+    why: Interrupts are not the only thing that changes memory behind the compiler's back. The DMA controller writes `target` while the core runs. A buffer that you poll has to be `volatile`. Better still, wait with `dma_channel_wait_for_finish_blocking`.
+  - id: stop-task
+    prompt: One FreeRTOS task counts until another one tells it to stop. It never does. Which line needs to change?
+    code: |
+      static bool stop;   //!
+      static volatile uint32_t rounds;
+
+      static void counter(void *arg) {
+          while (!stop) {
+              rounds++;
+          }
+          report();
+          vTaskDelete(NULL);
+      }
+
+      static void boss(void *arg) {
+          vTaskDelay(pdMS_TO_TICKS(10));
+          stop = true;
+          vTaskDelete(NULL);
+      }
+    fix: static volatile bool stop;
+    proof:
+      prints: stopped
+      rig: |
+        static void report(void) { printf("stopped\n"); }
+        CODE
+        int main(void) {
+            stdio_init_all();
+            xTaskCreate(counter, "counter", 512, NULL, 1, NULL);
+            xTaskCreate(boss, "boss", 256, NULL, 2, NULL);
+            vTaskStartScheduler();
+        }
+    why: For the compiler a task is an ordinary function, and nothing in this loop changes `stop`. It reads it once. `rounds` is volatile, but that says nothing about `stop`. A task notification or an event group would be cleaner than a shared flag.

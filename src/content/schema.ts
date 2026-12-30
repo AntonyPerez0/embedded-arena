@@ -85,7 +85,7 @@ export function readState(text: string): { lit: LedColor[]; ms: number } | null 
   return lit.every((name) => LED_COLORS.includes(name)) ? { lit, ms: Number(ms) } : null;
 }
 
-const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+export const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 const isCount = (value: unknown) => Number.isInteger(value) && (value as number) > 0;
 const isAmount = (value: unknown) => typeof value === "number" && value > 0;
 const isColor = (value: unknown) => LED_COLORS.includes(value as LedColor);
@@ -139,25 +139,25 @@ function isCheck(check: unknown): check is Check {
   return Object.keys(values).every((key) => key in tests) && Object.entries(tests).every(([key, test]) => test(values[key]));
 }
 
-function need(condition: unknown, where: string, what: string): asserts condition {
+export function need(condition: unknown, where: string, what: string): asserts condition {
   if (!condition) throw new Error(`${where}: ${what}`);
 }
 
-function list(value: unknown, { min, max }: { min: number; max: number }, where: string, what: string): unknown[] {
+export function list(value: unknown, { min, max }: { min: number; max: number }, where: string, what: string): unknown[] {
   need(Array.isArray(value) && value.length >= min && value.length <= max, where, `needs ${min} to ${max} ${what}`);
   return value;
 }
 
-const object = (value: unknown, where: string) => {
+export const object = (value: unknown, where: string) => {
   need(typeof value === "object" && value !== null, where, "is not an object");
   return value as Record<string, unknown>;
 };
 
-function texts(value: Record<string, unknown>, keys: string[], where: string) {
+export function texts(value: Record<string, unknown>, keys: string[], where: string) {
   for (const key of keys) need(isText(value[key]), where, `needs ${key}`);
 }
 
-function unique(items: { id: string }[], where: string) {
+export function unique(items: { id: string }[], where: string) {
   const ids = items.map(({ id }) => id);
   need(new Set(ids).size === ids.length, where, "uses an id twice");
 }

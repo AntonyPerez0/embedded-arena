@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
+import { parse } from "yaml";
 import { withSite } from "./serve.mjs";
 
 const AxeBuilder = createRequire(import.meta.url)("@axe-core/playwright").default;
@@ -587,6 +588,113 @@ int main(void) {
 }
 `);
     await check(page, /^Passed\./);
+  },
+  async "deathmatch: a phone run from the first answer to no lives, and the review that follows"(page, url) {
+    const drills = Object.fromEntries(["register", "race", "scope", "resistor"].map((kind) => [kind, parse(readFileSync(new URL(`../content/drills/${kind}.yaml`, import.meta.url), "utf8")).drills]));
+    /** The drill on the page, by its prompt, which stands there without its markup. */
+    const plain = (text) => text.replace(/[`*]/g, "").replace(/\s+/g, " ").trim();
+    const current = async (kind) => {
+      const prompt = plain(await page.locator(".rep-prompt").textContent());
+      return drills[kind].filter((drill) => plain(drill.prompt) === prompt);
+    };
+    const only = async (name) => {
+      for (const box of await page.getByRole("checkbox").all()) await box.uncheck();
+      await page.getByRole("checkbox", { name }).check();
+    };
+    const verdict = (name) => page.getByRole("heading", { level: 3, name, exact: true }).waitFor();
+    const fits = async (where) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), `${where} is wider than the phone`);
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    // A drill fades in, and axe would measure its colours half way.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`${url}/`);
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("link", { name: "Deathmatch" }).click();
+    await page.getByRole("heading", { level: 1, name: "Deathmatch" }).waitFor();
+    await accessible(page, "deathmatch, dark");
+    await fits("the start");
+    await page.getByRole("checkbox", { name: "Interview questions" }).focus();
+    for (const box of await page.getByRole("checkbox").all()) await box.uncheck();
+    assert.ok(await page.getByRole("button", { name: "Start", exact: true }).isDisabled());
+
+    // A right answer, typed: what is no number costs nothing.
+    await only("Predict the register value");
+    await page.getByRole("button", { name: "Start", exact: true }).press("Enter");
+    await page.getByRole("img", { name: "3 lives left" }).waitFor();
+    const field = page.getByRole("textbox", { name: /^Your answer/ });
+    await field.fill("0xZZ");
+    await field.press("Enter");
+    await page.getByRole("alert").getByText("That is not a whole number.").waitFor();
+    const code = plain(await page.locator(".codeblock").textContent());
+    const [register] = (await current("register")).filter((drill) => plain(drill.code) === code);
+    await field.fill(String(register.answer));
+    await field.press("Enter");
+    await verdict("Right");
+    assert.equal(await page.locator("[data-streak]").textContent(), "1");
+    await accessible(page, "a right answer");
+    await fits("a register drill");
+
+    // Three wrong lines end the run.
+    await page.getByRole("button", { name: "Leave" }).click();
+    await page.getByText("1 of 22 seen").waitFor();
+    await only("Spot the race");
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    const missed = [];
+    for (const left of ["2 lives left", "1 life left", "0 lives left"]) {
+      missed.push((await current("race"))[0].id);
+      await accessible(page, "a race drill");
+      await page.getByRole("button", { name: /^Line 1 / }).click();
+      await verdict("Not right");
+      await page.getByRole("img", { name: left }).waitFor();
+      await page.getByText("With the bug repaired:").waitFor();
+      await fits("a race drill");
+      await page.getByRole("button", { name: /^(Next drill|See the result)$/ }).press("Enter");
+    }
+    await page.getByRole("heading", { level: 1, name: "Out of lives" }).waitFor();
+    await page.getByText("0 of 3 right. Longest streak in this run: 0.").waitFor();
+    await accessible(page, "no lives left");
+    await fits("the result");
+
+    // The misses are due at once, also after a reload, and a right answer takes one off the list.
+    await page.reload();
+    await page.getByText("3 of 13 seen, 3 due").waitFor();
+    await page.getByRole("button", { name: "Review only what is due (3)" }).click();
+    await page.getByText("Drill 1 of 3").waitFor();
+    const [again] = await current("race");
+    assert.equal(again.id, missed[0], "the drill that was missed first comes first");
+    await page.locator(".bugline").nth(again.code.split("\n").findIndex((line) => line.endsWith("//!"))).click();
+    await verdict("Right");
+    await page.reload();
+    await page.getByText("3 of 13 seen, 2 due").waitFor();
+
+    // The scope and the resistors, in the light theme.
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await accessible(page, "deathmatch, light");
+    for (const [kind, name] of [["scope", "Read the scope trace"], ["resistor", "Pick the resistor"]]) {
+      await only(name);
+      await page.getByRole("button", { name: "Start", exact: true }).click();
+      const [drill] = await current(kind);
+      const answers = page.getByRole("group", { name: "Answers" }).getByRole("button");
+      assert.equal(await answers.count(), 1 + drill.wrong.length);
+      if (kind === "scope") {
+        const screen = page.getByRole("img", { name: /^Oscilloscope screen/ });
+        assert.ok((await screen.getAttribute("aria-label")).includes(drill.scope.alt));
+        assert.ok(await screen.evaluate((canvas) => {
+          const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+          let lit = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i] === 255 && data[i + 1] === 216 && data[i + 2] === 77) lit++;
+          return lit > 1000;
+        }), "no trace on the screen");
+        await answers.getByText(drill.answer, { exact: true }).click();
+        await verdict("Right");
+      } else {
+        await answers.first().click();
+        await page.getByRole("heading", { level: 3 }).waitFor();
+      }
+      await accessible(page, `${name}, light`);
+      await fits(name);
+      await page.getByRole("button", { name: "Leave" }).click();
+    }
   },
   async "bench parts: a knob, a sensor and a motor from the keyboard"(page, url) {
     await openFlat(page, url);

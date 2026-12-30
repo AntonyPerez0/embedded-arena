@@ -1,0 +1,143 @@
+kind: resistor
+drills:
+  - id: led-from-3v3
+    prompt: A red LED drops about 1.9 V. It hangs on a pin of the Pico, at 3.3 V, and should get **4 to 5 mA**. Which resistor goes in series?
+    answer: 330
+    wrong: [33, 3300, 10000]
+    proof:
+      bench: &led [resistor ? e25 e29, led red d29 d30, wire red 3V3 a25, wire black GND a30]
+      check: [{ lit: red, mA: [4, 5], for: 100 }]
+    why: "The resistor gets what the LED leaves: 3.3 − 1.9 = 1.4 V. Ohm's law gives 1.4 V / 330 Ω = 4.2 mA. With 33 Ω it would be over 30 mA, too much for the LED and for the pin."
+  - id: led-from-5v
+    prompt: The same red LED, with about 1.9 V across it, now runs from VBUS, which is **5 V**. You want roughly **9 mA**. Which resistor?
+    answer: 330
+    wrong: [33, 1000, 3300]
+    proof:
+      bench: [resistor ? e25 e29, led red d29 d30, wire red VBUS a25, wire black GND a30]
+      check: [{ lit: red, mA: [8, 10.5], for: 100 }]
+    why: "5 − 1.9 = 3.1 V is left for the resistor, and 3.1 V / 330 Ω = 9.4 mA. The same resistor gives twice the current that it gave at 3.3 V, because it has twice the voltage across it."
+  - id: led-from-12v
+    prompt: A red indicator LED, about 2 V, runs from a **12 V** supply and should get about **10 mA**. Which resistor?
+    answer: 1000
+    wrong: [100, 330, 10000]
+    proof:
+      bench: [resistor ? e25 e29, led red d29 d30, supply 12 0.5 a25 a30]
+      check: [{ lit: red, mA: [9, 11], for: 100 }]
+    why: "12 − 2 = 10 V stay for the resistor, and 10 V / 10 mA = 1 kΩ. It turns 10 V × 10 mA = 0.1 W into heat, which a quarter-watt resistor can take."
+  - id: dim-indicator
+    prompt: A battery device needs a red LED, about 1.8 V at a small current, that uses only about **1 mA** from 3.3 V. Which resistor?
+    answer: 1500
+    wrong: [150, 470, 33000]
+    proof:
+      bench: *led
+      check: [{ lit: red, mA: [0.8, 1.2], for: 100 }]
+    why: "3.3 − 1.8 = 1.5 V, and 1.5 V / 1 mA = 1.5 kΩ. A modern LED is easy to see at 1 mA. With 33 kΩ it would get less than 0.05 mA, and be as good as dark."
+  - id: blue-from-5v
+    prompt: A blue LED needs about 3 V, much more than a red one. It runs from **5 V** and should get about **10 mA**. Which resistor?
+    answer: 180
+    wrong: [18, 680, 1800]
+    proof:
+      bench: [resistor ? e25 e29, led blue d29 d30, wire red VBUS a25, wire black GND a30]
+      check: [{ lit: blue, mA: [8.5, 12], for: 100 }]
+    why: "Only about 2 V are left for the resistor, and 2 V / 10 mA = 200 Ω. The nearest value in the E12 series is 180 Ω. Always start from the LED's own voltage: it depends on the colour."
+  - id: halve-it
+    prompt: A divider goes from 3.3 V to GND, with GP26 at its middle. The upper resistor is **10 kΩ**. Which lower one gives **half** of the voltage?
+    answer: 10000
+    wrong: [1000, 4700, 100000]
+    proof:
+      bench: [resistor 10000 e25 e29, resistor ? d29 d33, wire red 3V3 a25, wire yellow GP26 a29, wire black GND a33]
+      program: "int main(void) { gpio_init(26); gpio_disable_pulls(26); while (true) {} }"
+      check: [{ wait: 20 }, { volts: GP26, reads: [1.6, 1.7] }]
+    why: "The same current flows through both, so the voltage divides like the resistances: 3.3 × R / (R + 10 kΩ). It is half when both are the same."
+  - id: five-to-three
+    prompt: A sensor puts out **5 V**, and a pin of the Pico takes at most 3.3 V. The upper resistor of a divider is **10 kΩ**. Which lower one brings 5 V down to just under **3.3 V**?
+    answer: 18000
+    wrong: [4700, 47000, 100000]
+    proof:
+      bench: [resistor 10000 e25 e29, resistor ? d29 d33, wire red VBUS a25, wire yellow GP14 a29, wire black GND a33]
+      program: "int main(void) { gpio_init(14); gpio_disable_pulls(14); while (true) {} }"
+      check: [{ wait: 20 }, { volts: GP14, reads: [3, 3.3] }]
+    why: "5 V × 18 / (18 + 10) = 3.21 V, which is safe and still clearly high. 47 kΩ leaves 4.1 V on the pin, which damages it. With 4.7 kΩ it is 1.6 V, and the pin may read either level."
+  - id: battery-gauge
+    prompt: You want to measure a **12 V** battery with the ADC, which goes to 3.3 V. The upper resistor is **100 kΩ**, to spare the battery. Which lower one uses most of the range and never goes over it?
+    answer: 33000
+    wrong: [3300, 100000, 330000]
+    proof:
+      bench: [resistor 100000 e25 e29, resistor ? d29 d33, supply 12 0.1 a25 a33, wire yellow GP26 a29, wire black GND b33]
+      program: "int main(void) { gpio_init(26); gpio_disable_pulls(26); while (true) {} }"
+      check: [{ wait: 20 }, { volts: GP26, reads: [2.5, 3.3] }]
+    why: "12 V × 33 / 133 = 2.98 V. That leaves some room for a full battery at 13 V. 3.3 kΩ would give only 0.38 V and waste most of the ADC's steps, and 100 kΩ would put 6 V on the pin."
+  - id: base-resistor
+    prompt: A pin at 3.3 V drives the base of a 2N3904, which switches an LED with about 9 mA. The pin may give about 4 mA, and the transistor multiplies by about 100. Which **base resistor**?
+    answer: 1000
+    wrong: [10, 100, 1000000]
+    proof:
+      bench: [npn e40, wire black GND a40, resistor ? c33 c41, wire yellow GP15 a33, wire red VBUS a48, resistor 330 e48 e52, led red d52 d53, wire blue b53 a42]
+      program: |
+        int main(void) { gpio_init(15); gpio_set_dir(15, GPIO_OUT); gpio_put(15, 1); while (true) {} }
+      check: [{ wait: 100 }, { lit: red, mA: [7, 11], for: 200 }]
+    why: "The base takes about 0.7 V, so 2.6 V / 1 kΩ = 2.6 mA: easy for the pin, and far more than the 0.1 mA that the transistor needs. 100 Ω would ask 26 mA of the pin. With 1 MΩ the base gets 2.6 µA, and the LED hardly glows."
+  - id: beat-the-pull-up
+    prompt: While the Pico starts, a pin may have its internal pull-up on, of roughly **50 to 80 kΩ**. Your motor driver must stay off, so the pin has to stay **below 0.8 V**. Which resistor to GND is strong enough, and wastes no more than it must?
+    answer: 10000
+    wrong: [47000, 100000, 1000000]
+    proof:
+      bench: [resistor ? e25 e29, wire yellow GP15 a25, wire black GND a29]
+      program: |
+        int main(void) { gpio_init(15); gpio_pull_up(15); while (true) {} }
+      check: [{ wait: 50 }, { volts: GP15, reads: [0, 0.8] }]
+    why: "The two resistors make a divider. Against 50 kΩ, 10 kΩ gives 3.3 × 10 / 60 = 0.55 V, a clear low. 47 kΩ gives about 1.6 V, which is neither low nor high."
+  - id: one-second
+    prompt: A capacitor of **100 µF** charges from a pin through a resistor. After **one second** it should be at 63 % of the pin's voltage. Which resistor?
+    answer: 10000
+    wrong: [1000, 100000, 1000000]
+    proof:
+      bench: [resistor ? e25 e29, electrolytic 1e-4 d29 d30, wire yellow GP15 a25, wire black GND a30]
+      program: |
+        int main(void) { gpio_init(15); gpio_set_dir(15, GPIO_OUT); gpio_put(15, 1); while (true) {} }
+      check: [{ wait: 990 }, { volts: d29, reads: [2, 2.2] }]
+    why: "The time constant is R × C: 10 kΩ × 100 µF = 1 s. After one time constant the capacitor has reached 63 %, and after five it is full for all that matters."
+  - id: thermistor-divider
+    prompt: A thermistor has **10 kΩ** at 25 °C. It goes from 3.3 V to GP26, and a fixed resistor from GP26 to GND. Which one puts the voltage near the **middle** of the ADC's range at room temperature?
+    answer: 10000
+    wrong: [100, 1000, 330000]
+    proof:
+      bench: [ntc e25 e27, resistor ? d27 d31, wire red 3V3 a25, wire yellow GP26 a27, wire black GND a31]
+      program: "int main(void) { gpio_init(26); gpio_disable_pulls(26); while (true) {} }"
+      check: [{ wait: 20 }, { volts: GP26, reads: [1.3, 2] }]
+    why: "A fixed resistor of about the sensor's own value gives half the voltage at that temperature, with room to move both ways. It also gives the largest change for each degree there."
+  - id: i2c-pull-ups
+    prompt: An I2C bus at 100 kHz runs over short wires to one sensor. SDA and SCL each need a **pull-up** to 3.3 V. Which value do you start with?
+    answer: 4700
+    wrong: [22, 220000, 1000000]
+    proof:
+      bench: [thermometer a40, wire red 3V3 top+1, wire red top+30 b40, wire black GND b41, wire yellow GP5 b42, wire blue GP4 b43, resistor ? c42 c46, resistor ? c43 c48, wire red top+35 b46, wire red top+36 b48]
+      program: |
+        #include "hardware/i2c.h"
+        int main(void) {
+            stdio_init_all();
+            i2c_init(i2c0, 100 * 1000);
+            gpio_set_function(4, GPIO_FUNC_I2C);
+            gpio_set_function(5, GPIO_FUNC_I2C);
+            uint8_t byte;
+            printf(i2c_read_blocking(i2c0, 0x48, &byte, 1, false) == 1 ? "it answers\n" : "nobody answers\n");
+            while (true) {}
+        }
+      check: [{ prints: it answers }]
+    why: "4.7 kΩ lets the lines rise in well under a microsecond, and a chip that pulls the line low has to sink only 0.7 mA. 220 kΩ rises too slowly for the clock. Against 22 Ω no chip can pull the line low."
+  - id: double-the-current
+    prompt: An LED has a **1 kΩ** resistor in series. You want **twice** the current, and you may only add a resistor **in parallel** to the first. Which one?
+    answer: 1000
+    wrong: [100, 10000, 100000]
+    proof:
+      bench: [resistor 1000 e25 e29, resistor ? d25 d29, led red c29 c30, wire red 3V3 a25, wire black GND a30]
+      check: [{ lit: red, mA: [2.4, 3.1], for: 100 }]
+    why: Two equal resistors in parallel have half the resistance, so 1 kΩ beside 1 kΩ is 500 Ω, and about twice the current flows. A much larger one beside it changes almost nothing.
+  - id: quarter-watt
+    prompt: A resistor rated for **0.25 W** has **10 V** across it all the time. Which is the smallest of these values that stays within its rating?
+    answer: 470
+    wrong: [47, 100, 220]
+    proof:
+      bench: [resistor ? e25 e29, supply 10 1 a25 a29]
+      check: [{ wait: 1000 }]
+    why: "The power is V² / R. At 470 Ω that is 100 / 470 = 0.21 W. At 220 Ω it is 0.45 W, and the resistor gets too hot to touch. Small values at high voltages need a larger resistor, or a different design."

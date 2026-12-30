@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { emptyBoard, readBoard, type Board } from "../circuit/board.ts";
 import { EXAMPLE } from "../worker/example.ts";
+import { readSaved, type Drills } from "./drills.ts";
 import type { Challenge, Language, Step } from "../content/schema.ts";
 
 export type Theme = "system" | "dark" | "light";
@@ -16,12 +17,14 @@ export type State = {
   bench: { board: Board; code: string; language: Language };
   /** The learner's work on the challenges of the course and the milestones of projects, by "step/challenge". A challenge that was never touched has none. */
   learn: Record<string, Work>;
+  /** What Deathmatch remembers. */
+  drills: Drills;
 };
 /** `board` and `code` are as the learner left them. `hints` counts those that were revealed. */
 export type Work = { board?: Board; code?: string; done: boolean; hints: number };
 
 const KEY = "embedded-arena-v1";
-const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {} });
+const fresh = (): State => ({ version: 1, settings: { theme: "system", textScale: 1 }, bench: { board: emptyBoard(), code: EXAMPLE, language: "c" }, learn: {}, drills: readSaved(undefined) });
 
 function readWork(saved: unknown): Work {
   const { board, code, done, hints } = (saved ?? {}) as Partial<Record<keyof Work, unknown>>;
@@ -40,7 +43,7 @@ function load(): State {
     const { board, code, language } = saved.bench ?? {};
     const bench = { board: readBoard(board), code: typeof code === "string" ? code : base.bench.code, language: language === "cpp" ? language : base.bench.language };
     const learn = Object.fromEntries(Object.entries(saved.learn ?? {}).map(([key, work]) => [key, readWork(work)]));
-    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench, learn };
+    return { ...base, ...saved, settings: { ...base.settings, ...saved.settings }, bench, learn, drills: readSaved(saved.drills) };
   } catch {
     return fresh();
   }

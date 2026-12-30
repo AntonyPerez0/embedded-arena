@@ -62,3 +62,13 @@ test("a part of a challenge can be taken back to its start", async () => {
   const { store: again } = await reload();
   expect(again.getState().learn.a).toEqual({ done: true, hints: 1 });
 });
+
+test("drills are kept beside the rest, and damaged ones are mended", async () => {
+  const { store, reload } = await open();
+  expect(store.getState().drills).toEqual({ cards: {}, best: 0 });
+  const drills = { cards: { a: { box: 1, due: 5 } }, best: 4 };
+  store.update((s) => ({ ...s, drills }));
+  const { store: again } = await reload();
+  expect(again.getState().drills).toEqual(drills);
+  expect((await open({ drills: { cards: 3, best: "x" } })).store.getState().drills).toEqual({ cards: {}, best: 0 });
+});
