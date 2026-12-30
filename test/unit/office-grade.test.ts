@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { readUnit, type OfficeCheck, type OfficeUnit } from "../../src/content/office.ts";
 import { checkNotes, checkShort, checkShows, checkSlideNumbers, checkSlides } from "../../src/grader/deck.ts";
@@ -6,8 +7,10 @@ import { gradeFile, gradeSheet } from "../../src/grader/office.ts";
 import { inWords } from "../../src/grader/words.ts";
 import { checkChart, checkData, checkFormula, checkPivot } from "../../src/grader/workbook.ts";
 import type { Block, Paragraph, WordDocument } from "../../src/office/docx.ts";
-import type { Deck, Slide } from "../../src/office/pptx.ts";
-import { calculate, type Chart, type Entries, type Pivot, type Workbook } from "../../src/office/sheet.ts";
+import { shift } from "../../src/office/formula.ts";
+import { readDeck, type Deck, type Slide } from "../../src/office/pptx.ts";
+import { answer, calculate, cellsIn, type Chart, type Entries, type Pivot, type Workbook } from "../../src/office/sheet.ts";
+import { readWorkbook } from "../../src/office/xlsx.ts";
 import { edit, sample, starter, unit, type Bytes } from "../office/help.ts";
 
 const FILES = ["2-excel", "3-word", "4-powerpoint"];
@@ -34,6 +37,53 @@ describe("whole files", () => {
     expect((await problems(excel, chart))["excel-chart"]).toEqual(['The title of the horizontal axis is "Load". It does not say the unit, mA.']);
     const pivot = edit(good, "xl/pivotTables/pivotTable1.xml", (text) => text.replace(' subtotal="average"', ""));
     expect((await problems(excel, pivot))["excel-pivot"]).toEqual(["Values should have the average of Vout V. It has the sum of Vout V. Open Value Field Settings and choose Average."]);
+  });
+
+  test("a workbook with a wrong range is rejected, at the cell that has it", async () => {
+    const found = async (name: string) => (await problems(unit("2-excel"), sample(name)))["excel-formulas"];
+    expect(await found("bad-short-range.xlsx")).toEqual(["B6 gives 17.7, and it should be 17.8. Look at which cells its formula reads: =MAX(Log!F2:F120)"]);
+    expect(await found("bad-no-dollar.xlsx")).toEqual([expect.stringMatching(/^E7 gives 3\.2723\d+, and it should be 3\.2698\. .*=AVERAGEIF\(Log!D5:D124,D7,Log!E5:E124\) 2 of the 6 cells have a problem/)]);
+  });
+
+  test("the log is arranged so that a range that is a row short or has moved gives another result", async () => {
+    const book = await readWorkbook(sample("good-test-log.xlsx"));
+    const summary = book.sheets.find(({ name }) => name === "Summary")!;
+    const checks = unit("2-excel").tasks.slice(0, 2).flatMap((task) => task.checks).filter((check) => check.check === "formula").filter(({ at }) => at.startsWith("Summary!"));
+    expect(checks).toHaveLength(7);
+    /** What the grader says when the formula of the check reads these rows of the log. */
+    const judge = (check: Of<"formula">, top: number, bottom: number) => {
+      const wrong = check.model.replace(/(\$?[A-Z]\$?)2:(\$?[A-Z]\$?)121/g, `$1${top}:$2${bottom}`);
+      for (const [i, cell] of cellsIn(check.at).entries()) {
+        const formula = shift(wrong, 0, i);
+        summary.cells.set(cell, { formula, value: answer(book.sheets, "Summary", formula) });
+      }
+      return checkFormula(book, check);
+    };
+    for (const check of checks) {
+      expect(judge(check, 2, 121), check.name).toEqual([]);
+      expect(judge(check, 2, 120), `${check.name}, one row short`).toHaveLength(1);
+      expect(judge(check, 1, 120), `${check.name}, moved up`).toHaveLength(1);
+      // The lowest and the highest value stand in one row, and that is the last: a range that loses only the first row still has them.
+      if (!/^(MIN|MAX)/.test(check.model)) expect(judge(check, 3, 122), `${check.name}, moved down`).toHaveLength(1);
+    }
+  });
+
+  test("a workbook that was never calculated is told so, and not that its results are 0", async () => {
+    const never = edit(sample("good-test-log.xlsx"), "xl/worksheets/sheet3.xml", (text) => text.replace(/(<\/f>)<v>[^<]*<\/v>/g, "$1<v></v>"));
+    const found = (await problems(unit("2-excel"), never))["excel-formulas"];
+    expect(found).toHaveLength(6);
+    expect(found[0]).toBe("B3 has a formula and no result. Open the file, let it calculate, and save it again.");
+    for (const problem of found) expect(problem).toContain("has a formula and no result.");
+  });
+
+  test("the deck and the lessons give flash the rating of the Pico's W25Q16JV: 100 000 erase cycles for each sector of 4 KB", async () => {
+    for (const file of [starter("design-review.pptx"), sample("good-design-review.pptx")]) {
+      const lines = (await readDeck(file)).slides.flatMap(({ lines }) => lines);
+      expect(lines.filter((line) => line.includes("erase"))).toEqual(["Flash memory wears out: 100 000 erase cycles for each sector of 4 KB"]);
+    }
+    const sprint = readFileSync("content/sprint/project.yaml", "utf8");
+    expect(sprint).toContain("flash is erased in sectors of 4 KB");
+    expect(sprint).not.toMatch(/block (is erased|of flash)/);
   });
 
   test("a document whose changes were accepted has nothing left for a reviewer", async () => {

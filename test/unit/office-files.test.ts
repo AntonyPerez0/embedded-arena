@@ -34,6 +34,16 @@ describe("files that Microsoft Office saved", () => {
     expect(sheets[0].cells.size).toBeGreaterThan(0);
   });
 
+  test("Excel: an empty v is no value, but a formula may give a text without a character", async () => {
+    const v = async (type: string, value: string) => {
+      const bytes = edit(starter("test-log.xlsx"), "xl/worksheets/sheet3.xml", (text) => text.replace(/<c r="B3"[^>]*\/>|<c r="B3"[^>]*>.*?<\/c>/, `<c r="B3"${type}><f>A1</f>${value}</c>`));
+      return (await readWorkbook(bytes)).sheets[2].cells.get("B3");
+    };
+    for (const type of ["", ' t="n"', ' t="s"', ' t="b"', ' t="e"']) for (const empty of ["<v></v>", "<v/>", ""]) expect(await v(type, empty), type + empty).toEqual({ value: null, formula: "A1" });
+    expect(await v(' t="str"', "<v></v>")).toEqual({ value: "", formula: "A1" });
+    expect(await v("", "<v>0</v>")).toEqual({ value: 0, formula: "A1" });
+  });
+
   test("Word: a table of contents, and the headings that it lists", async () => {
     const all = paragraphsOf(await readDocument(sample("real/toc.docx")));
     const contents = all.filter((paragraph) => paragraph.contents && paragraph.text);

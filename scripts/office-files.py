@@ -24,18 +24,26 @@ LIMITS = {10: 3.28, 50: 3.27, 100: 3.26, 200: 3.24, 300: 3.22, 500: 3.18}
 
 
 def readings():
-    """Four boards at five temperatures and six loads. Board C has a weak joint that shows when it is hot."""
+    """Four boards at five temperatures and six loads, in a mixed order. Board C has a weak joint that shows when it is hot.
+
+    Two readings of board C at 60 °C, which both fail, stand first and last, and the last has the lowest output and the
+    highest ripple. So a formula whose range ends a row early, or has moved down in a copy, gives another result.
+    """
     chance = random.Random(330)
     offset = {"A": 0.004, "B": -0.003, "C": 0.001, "D": 0.006}
-    run = 0
+    rows = []
     for board, own in offset.items():
         for temperature in TEMPERATURES:
             for load in LOADS:
-                run += 1
                 weak = load * 0.00022 * max(0, temperature - 25) / 35 if board == "C" else 0
                 volts = 3.302 + own - load * 0.00016 - (temperature - 25) * 0.00012 - weak + chance.gauss(0, 0.0015)
                 ripple = 6.5 + load * 0.021 + (temperature - 25) * 0.015 + chance.gauss(0, 0.6)
-                yield run, board, temperature, load, round(volts, 3), round(ripple, 1)
+                rows.append((board, temperature, load, round(volts, 3), round(ripple, 1)))
+    first, last = (next(row for row in rows if row[:3] == ("C", 60, load)) for load in (200, 500))
+    middle = [row for row in rows if row not in (first, last)]
+    chance.shuffle(middle)
+    for run, row in enumerate([first, *middle, last], start=1):
+        yield run, *row
 
 
 def workbook():
@@ -204,7 +212,7 @@ Boards A, B and D stay above the limit everywhere
 Board C falls below the limit when it is hot and the load is high
 Risks
 Board C may have a weak solder joint. Not proven yet
-Flash memory wears out: 10 000 erase cycles for each block
+Flash memory wears out: 100 000 erase cycles for each sector of 4 KB
 The sensor sits close to the regulator and may read too warm
 Decisions
 Do we build ten more boards before we know what is wrong with board C?

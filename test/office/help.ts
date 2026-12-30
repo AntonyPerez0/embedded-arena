@@ -4,7 +4,7 @@ import { parse } from "yaml";
 import { readUnit, type OfficeUnit } from "../../src/content/office.ts";
 
 export type Bytes = Uint8Array<ArrayBuffer>;
-/** A file of test/office. "real/..." was saved by Microsoft Office, and "good-..." by LibreOffice (solve.py). */
+/** A file of test/office. "real/..." was saved by Microsoft Office, and "good-..." and "bad-..." by LibreOffice (solve.py). */
 export const sample = (name: string): Bytes => new Uint8Array(readFileSync(`test/office/${name}`));
 export const starter = (name: string): Bytes => new Uint8Array(readFileSync(`public/office/${name}`));
 export const unit = (name: string): OfficeUnit => readUnit(parse(readFileSync(`content/office/${name}.yaml`, "utf8")));

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Does the tasks of the Office page in LibreOffice, from the starter files, and saves the results beside this file as good-*.
+Then it makes one mistake in the finished workbook at a time, and saves each as bad-*.
 
 The unit tests judge these files. Run it after a change to the starter files: python3 test/office/solve.py
 """
@@ -52,6 +53,17 @@ def excel(book):
     chart.HasMainTitle, chart.Title.String = True, "Output voltage falls with the load"
     chart.Diagram.HasXAxisTitle, chart.Diagram.XAxisTitle.String = True, "Load (mA)"
     chart.Diagram.HasYAxisTitle, chart.Diagram.YAxisTitle.String = True, "Average output (V)"
+
+
+def short_range(book):
+    """The highest ripple, without the last reading."""
+    book.Sheets.getByName("Summary").getCellRangeByName("B6").Formula = "=MAX($Log.F2:F120)"
+
+
+def no_dollar(book):
+    """The average at each load, filled down with ranges that move along."""
+    for i in range(6):
+        book.Sheets.getByName("Summary").getCellRangeByName(f"E{4 + i}").Formula = f"=AVERAGEIF($Log.D{2 + i}:D{121 + i};D{4 + i};$Log.E{2 + i}:E{121 + i})"
 
 
 def paragraphs(doc):
@@ -181,6 +193,11 @@ def main():
             file = desktop.loadComponentFromURL((STARTERS / name).as_uri(), "_blank", 0, options(Hidden=True))
             solve(file)
             file.storeToURL((HERE / f"good-{name}").as_uri(), options(FilterName=target))
+            file.close(True)
+        for name, mistake in (("bad-short-range.xlsx", short_range), ("bad-no-dollar.xlsx", no_dollar)):
+            file = desktop.loadComponentFromURL((HERE / "good-test-log.xlsx").as_uri(), "_blank", 0, options(Hidden=True))
+            mistake(file)
+            file.storeToURL((HERE / name).as_uri(), options(FilterName="Calc MS Excel 2007 XML"))
             file.close(True)
         try:
             desktop.terminate()

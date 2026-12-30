@@ -113,14 +113,14 @@ sprints:
         want: As a pharmacist, I want to see the last day, also after the battery ran out, so that I can decide whether to use the vaccines.
         size: 8
         votes: { mara: 5, jonas: 13, priya: 8 }
-        reason: "Jonas: flash is erased in blocks of 4 KB, and the power can go at the worst moment. I was bitten by this before."
+        reason: "Jonas: flash is erased in sectors of 4 KB, and the power can go at the worst moment. I was bitten by this before."
         criteria:
           - text: No reading is ever lost, whatever happens to the box or its battery on a delivery.
             result: Nobody can test "ever". A test needs a situation, such as power that goes during a write.
           - text: After a power cut at any moment, the box still has every reading of the last 24 hours but the newest.
             good: true
             result: It says what may be lost, which is one reading, and when. Priya can pull the plug a hundred times and count.
-          - text: The readings are written to a ring buffer in flash, one page at a time, and the oldest block is erased when it is full.
+          - text: The readings are written to a ring buffer in flash, one page at a time, and the oldest sector is erased when it is full.
             result: That is a design. It may be a good one, but it does not say what the pharmacist gets.
       - id: battery
         req: REQ-05
@@ -416,7 +416,7 @@ sprints:
             result: The points, the limit and the restart are all there. The restart is what a hurried test forgets.
           - text: After a calibration with ice water, the readings are clearly closer to the true temperature than before.
             result: By a hundredth of a degree? That would pass.
-          - text: The calibration offset is stored in the last block of flash and added to each reading.
+          - text: The calibration offset is stored in the last sector of flash and added to each reading.
             result: That is where it is, not what it does. A wrong offset can be stored as well.
         defect:
           prompt: "Priya writes: \"Box 7 shows 0.4 °C too much at 2 °C, but only after a restart. Steps: calibrate, switch off, switch on, wait a minute. It happens every time.\" The trial starts in a week. What do you do?"

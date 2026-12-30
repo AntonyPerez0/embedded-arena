@@ -11,7 +11,8 @@ const stringOf = (node: Xml | undefined): string =>
 function readValue(cell: Xml, strings: string[]): Value {
   if (cell.attrs.t === "inlineStr") return stringOf(find(cell, "is"));
   const text = find(cell, "v")?.text;
-  if (text === undefined) return null;
+  // Programs that do not calculate, such as openpyxl, leave an empty v behind a formula. Only a text can be a result without a character.
+  if (text === undefined || (text === "" && cell.attrs.t !== "str")) return null;
   switch (cell.attrs.t) {
     case "s": return strings[Number(text)] ?? "";
     case "str": return text;
