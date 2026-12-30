@@ -85,11 +85,12 @@ describe("hard faults", () => {
     const sim = new Simulation(bench([]));
     sim.load(build(program("sleep_ms(3); *(volatile uint32_t *)0x60000000;")));
     runFor(sim, 2);
-    expect(sim.readings().faults).toEqual([]);
+    expect(sim.readings()).toMatchObject({ faults: [], hardFault: false });
     runFor(sim, 3000);
+    expect(sim.readings().hardFault).toBe(true);
     expect(sim.readings().faults).toEqual(["Hard fault. The program read from address 0x60000000, where there is nothing. The chip refuses that, and the program stopped there."]);
     sim.load(null);
-    expect(sim.readings().faults).toEqual([]);
+    expect(sim.readings()).toMatchObject({ faults: [], hardFault: false });
   });
 });
 

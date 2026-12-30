@@ -84,7 +84,8 @@ function Settings() {
   );
 }
 
-const inWords = (counts: Count[]) => counts.map(({ done, unit }) => `${done} ${unit}`).join(", ");
+/** Each unit is a plural noun and what was done with it, so one of them drops the noun's s. */
+const inWords = (counts: Count[]) => counts.map(({ done, unit }) => `${done} ${done === 1 ? unit.replace("s ", " ") : unit}`).join(", ");
 
 function Backup() {
   const [message, setMessage] = useState("");

@@ -363,7 +363,7 @@ steps:
       A Pico takes them as a **UF2** file. *Download UF2* on this page makes one from your program. To put it on a real Pico:
 
       1. Hold the BOOTSEL button while you plug the USB cable in. The Pico shows up as a drive.
-      2. Copy the file to that drive. The Pico restarts, and your program runs.
+      2. Copy the file to that drive. The Pico should restart and run your program. Nobody has tested a UF2 file from this site on a real board yet.
 
       Wire the parts as on the bench. The serial console is on GP0 and GP1, at 115200 baud, not on the USB cable. You need a USB-to-serial adapter for 3.3 V to read it.
 

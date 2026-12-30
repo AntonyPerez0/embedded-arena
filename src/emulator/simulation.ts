@@ -49,6 +49,8 @@ export type Readings = {
   /** By LED id: the current in amps as the eye sees it, averaged over a few hundredths of a second. "pico" is the LED on the Pico. */
   leds: Record<string, number>;
   faults: string[];
+  /** A hard fault has stopped the program. `faults` says what it was. */
+  hardFault: boolean;
   /** Motors in turns a second, servos in degrees, buzzers in hertz, and sensors in degrees Celsius or lux. */
   values: Record<string, number>;
   meter: MeterReading | null;
@@ -323,12 +325,14 @@ export class Simulation {
     for (const [id, { is, adxl }] of this.sensors) if (!adxl) values[id] = Math.round(is * 10) / 10;
     const { supply, leads } = this.board;
     const fault = this.pico?.fault;
+    const hardFault = fault != null && !fault.isEnd;
     const [plus, minus] = [leads["supply.plus"], leads["supply.minus"]];
     const amps = circuit.solution.amps.get("supply") ?? 0;
     const across = plus && minus ? (circuit.volts(plus) ?? 0) - (circuit.volts(minus) ?? 0) : supply.volts;
     return {
       leds: Object.fromEntries(circuit.leds.map((id, i) => [id, this.eye[i]])),
-      faults: [...this.faults.keys(), ...(fault && !fault.isEnd ? [`Hard fault. The program ${fault.why}. The chip refuses that, and the program stopped there.`] : [])],
+      faults: [...this.faults.keys(), ...(hardFault ? [`Hard fault. The program ${fault.why}. The chip refuses that, and the program stopped there.`] : [])],
+      hardFault,
       values,
       meter: this.meter,
       supply: supply.on ? { volts: Math.round(across * 100) / 100, amps: Math.round(amps * 1000) / 1000, limited: amps >= Math.max(0.001, supply.amps) } : null,

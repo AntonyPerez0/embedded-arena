@@ -13,7 +13,7 @@ export default function Projects() {
       <div className="page-head">
         <h1>Projects</h1>
         <p>Build something whole, one milestone at a time. Each milestone goes on from your own circuit and program, and a check watches what the hardware does.</p>
-        <p className="muted">Every program can be saved as a UF2 file, and runs on a real Raspberry Pi Pico.</p>
+        <p className="muted">Every program can be saved as a UF2 file for a real Raspberry Pi Pico. Printed text does not come over USB: reading it needs a 3.3 V USB-to-serial adapter on GP0/GP1. Nobody has tested such a file on a real board yet.</p>
       </div>
       <div className="modules">
         {PROJECTS.map(({ id, title, summary, steps }) => {

@@ -308,7 +308,7 @@ const journeys = {
     const file = { name: "mine.json", mimeType: "application/json", buffer };
     await input.setInputFiles(file);
     const offer = other.getByRole("group", { name: "Replace the progress in this browser?" });
-    await offer.getByText("1 steps done, 0 milestones done, 0 drills seen, 0 sprints finished, 1 tasks done").waitFor();
+    await offer.getByText("1 step done, 0 milestones done, 0 drills seen, 0 sprints finished, 1 task done").waitFor();
     await accessible(other, "profile, an import");
     await offer.getByRole("button", { name: "Cancel" }).click();
     await other.getByText("Nothing was changed.").waitFor();
@@ -478,10 +478,28 @@ const journeys = {
     await takeSolution(page);
     await check(page, /^Passed\./);
   },
+  async "offline: a Bench that was never opened says that its 3D view needs a connection"(page, _, problems) {
+    const site = await serve();
+    try {
+      await page.goto(`${site.url}/`);
+      await page.waitForFunction(async () => {
+        const { active } = await navigator.serviceWorker.ready;
+        return active.state === "activated";
+      }, null, { polling: 250 });
+    } finally {
+      await site.close();
+    }
+    await page.goto(`${site.url}/bench/`);
+    await page.getByText("The 3D view did not load. It needs one visit with a connection").waitFor();
+    assert.equal(await page.getByText("could not open in this browser").count(), 0);
+    // The browser logs each file that it could not get.
+    problems.splice(0, problems.length, ...problems.filter((text) => !text.includes("Failed to load resource")));
+  },
   async "projects: a milestone goes on from the learner's own work, and its firmware is saved for a real Pico"(page, url) {
     await openFlat(page, url);
     await page.getByRole("link", { name: "Projects" }).first().click();
     await page.getByRole("heading", { level: 1, name: "Projects" }).waitFor();
+    await page.getByText(/USB-to-serial adapter on GP0\/GP1\. Nobody has tested such a file on a real board/).waitFor();
     assert.equal(await page.locator("main h2").count(), 5);
     await accessible(page, "projects, dark");
     await page.getByRole("link", { name: "Start: A light at a random time" }).click();
@@ -504,7 +522,8 @@ const journeys = {
     assert.equal(file.length % 512, 0);
     assert.deepEqual([0, 4, 12, 28, 508].map((at) => file.readUInt32LE(at)), [0x0a324655, 0x9e5d5157, 0x10000000, 0xe48bff56, 0x0ab16f30]);
     assert.equal(file.readUInt32LE(24), file.length / 512);
-    await page.getByText("Saved reaction-light.uf2. Hold BOOTSEL").waitFor();
+    await page.getByText(/Saved reaction-light\.uf2\. Hold BOOTSEL.*USB-to-serial adapter on GP0\/GP1.*Nobody has tested/).waitFor();
+    assert.match(await page.getByRole("button", { name: "Download UF2" }).getAttribute("title"), /USB-to-serial adapter on GP0\/GP1.*Nobody has tested/);
 
     await page.getByRole("link", { name: "Next milestone" }).click();
     await page.getByRole("heading", { level: 1, name: "Measure the reaction" }).waitFor();
@@ -515,6 +534,9 @@ const journeys = {
     await page.getByRole("rowheader", { name: /motor1/ }).waitFor();
     await page.getByRole("link", { name: "Projects" }).first().click();
     await page.getByRole("link", { name: "Continue: Measure the reaction" }).waitFor();
+    await page.goto(`${url}/learn/release/`);
+    await page.getByText(/USB-to-serial adapter for 3\.3 V/).waitFor();
+    await page.getByText(/Nobody has tested a UF2 file from this site on a real board/).waitFor();
     await page.goto(`${url}/projects/no-such-milestone/`);
     await page.getByRole("heading", { name: "Page not found" }).waitFor();
   },
@@ -942,7 +964,17 @@ int main(void) {
     await body.getByText(/^The program read from address 0x[0-9a-f]{7}[13579bdf] as 4 bytes at once/).waitFor();
     for (const name of ["r0", "r12", "lr", "pc", "xPSR"]) await body.getByRole("rowheader", { name, exact: true }).waitFor();
     await body.getByRole("button", { name: "line 8" }).waitFor();
+    const status = page.locator(".bench-status");
+    await status.getByText("The program stopped with a hard fault.").waitFor();
+    assert.equal(await status.innerText(), "The program stopped with a hard fault.");
     await accessible(page, "hard fault");
+    // Under the debugger the chip halts at the fault, and the line says why.
+    await page.getByRole("button", { name: "Debug" }).click();
+    await output.getByText("send 5 bytes").waitFor({ timeout: 90_000 });
+    await page.getByLabel("Text to send to the Pico").fill("A1234");
+    await page.getByRole("button", { name: "Send" }).click();
+    await status.getByText("The program stopped with a hard fault.").waitFor();
+    assert.equal(await status.innerText(), "The program stopped with a hard fault.");
     await check(page, /^Not yet\. Hard fault\./);
     await page.getByRole("textbox", { name: "Program" }).click();
     await page.keyboard.press("ControlOrMeta+a");

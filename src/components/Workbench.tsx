@@ -48,7 +48,9 @@ declare global {
 
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 const CONSOLE_LIMIT = 20_000;
-const NO_READINGS: Readings = { leds: {}, faults: [], values: {}, meter: null, supply: null };
+/** What a learner has to know about a UF2 file before they rely on it. The firmware prints on the UART only (toolchain/sdk/CMakeLists.txt). */
+const UF2_LIMITS = "Printed text does not come over USB: reading it needs a 3.3 V USB-to-serial adapter on GP0/GP1, at 115200 baud. Nobody has tested a UF2 file from this site on a real board yet.";
+const NO_READINGS: Readings = { leds: {}, faults: [], hardFault: false, values: {}, meter: null, supply: null };
 const TABS = { parts: "Parts", meter: "Multimeter", scope: "Oscilloscope", logic: "Logic analyzer", supply: "Bench supply" } as const;
 type Tab = keyof typeof TABS;
 
@@ -298,7 +300,7 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
               <button className="btn btn-sm" onClick={() => run(true)} disabled={busy} title="Builds the program without optimization, and stops at breakpoints"><Bug className="icon" aria-hidden="true" />Debug</button>
               <button className="btn btn-sm" onClick={() => send({ type: "stop" })} disabled={phase === "stopped"}><Square className="icon" aria-hidden="true" />Stop</button>
               <button className="btn btn-sm" onClick={() => { setSerial(""); send({ type: "reset" }); }} disabled={phase !== "running" && phase !== "halted"}><RotateCcw className="icon" aria-hidden="true" />Reset</button>
-              <button className="btn btn-sm" onClick={() => void start({ type: "export", code, language })} disabled={busy} title="A file for a real Raspberry Pi Pico"><Download className="icon" aria-hidden="true" />Download UF2</button>
+              <button className="btn btn-sm" onClick={() => void start({ type: "export", code, language })} disabled={busy} title={`A file for a real Raspberry Pi Pico. ${UF2_LIMITS}`}><Download className="icon" aria-hidden="true" />Download UF2</button>
             </>
           )}
           {actions}
@@ -316,11 +318,12 @@ export function Workbench({ id: benchId, board, code, language, onBoard, onCode,
         )}
         <p className="small bench-status" role="status">
           {phase === "checking" && "Checking what the bench does."}
-          {phase === "stopped" && code !== undefined && (errors > 0 ? `The program has ${errors} ${errors === 1 ? "error" : "errors"}.` : saved ? `Saved ${saved}. Hold BOOTSEL on a real Pico while you plug it in, then copy the file to the drive that appears.` : "Stopped.")}
+          {phase === "stopped" && code !== undefined && (errors > 0 ? `The program has ${errors} ${errors === 1 ? "error" : "errors"}.` : saved ? `Saved ${saved}. Hold BOOTSEL on a real Pico while you plug it in, then copy the file to the drive that appears. ${UF2_LIMITS}` : "Stopped.")}
           {phase === "downloading" && "Downloading the compiler."}
           {phase === "compiling" && "Compiling."}
-          {phase === "halted" && "Halted by the debugger."}
-          {phase === "running" && (speed < 0.95 ? `Running at ${Math.round(speed * 100)} % of real speed. This computer cannot keep up.` : "Running in real time.")}
+          {phase === "halted" && !readings.hardFault && "Halted by the debugger."}
+          {(phase === "running" || phase === "halted") && readings.hardFault && "The program stopped with a hard fault."}
+          {phase === "running" && !readings.hardFault && (speed < 0.95 ? `Running at ${Math.round(speed * 100)} % of real speed. This computer cannot keep up.` : "Running in real time.")}
         </p>
         {failure && <p className="bench-problem" role="alert">{failure}</p>}
         {code !== undefined && (
@@ -397,7 +400,7 @@ function SceneView({ scene, events, board, selected, onChange, onProblem, onOpen
   const host = useRef<HTMLDivElement>(null);
   const shown = useRef(board);
   shown.current = board;
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "unloaded" | "failed">("loading");
   const latest = useRef({ ...events, onOpen });
   latest.current = { ...events, onOpen };
 
@@ -405,16 +408,18 @@ function SceneView({ scene, events, board, selected, onChange, onProblem, onOpen
     let closed = false;
     let opened: BenchScene | undefined;
     void (async () => {
+      let isLoaded = false;
       try {
-        const { openScene } = await import("../bench/scene.ts");
+        const { BenchScene, loadSceneFiles } = await import("../bench/scene.ts");
+        const files = await loadSceneFiles();
+        isLoaded = true;
         if (closed) return;
-        opened = await openScene(host.current!, {
+        opened = new BenchScene(host.current!, {
           onBoard: (next) => latest.current.onBoard(next),
           onPress: (id, down) => latest.current.onPress(id, down),
           onSelect: (id) => latest.current.onSelect(id),
           onProblem: (text) => latest.current.onProblem(text),
-        });
-        if (closed) return opened.dispose();
+        }, files);
         const view = opened;
         scene.current = view;
         view.setBoard(shown.current);
@@ -442,7 +447,8 @@ function SceneView({ scene, events, board, selected, onChange, onProblem, onOpen
         if (!closed) setState("ready");
       } catch (error) {
         console.warn("The 3D view did not open.", error);
-        if (!closed) setState("failed");
+        // Files that did not arrive are not the browser's fault, unless it could not have drawn them either.
+        if (!closed) setState(!isLoaded && document.createElement("canvas").getContext("webgl2") ? "unloaded" : "failed");
       }
     })();
     return () => {
@@ -479,6 +485,7 @@ function SceneView({ scene, events, board, selected, onChange, onProblem, onOpen
       <div ref={host} className="bench-canvas" />
       {state === "loading" && <p className="bench-cover">Setting up the bench…</p>}
       {state === "failed" && <p className="bench-cover">The 3D view could not open in this browser. Everything on the bench also works from the list below.</p>}
+      {state === "unloaded" && <p className="bench-cover">The 3D view did not load. It needs one visit with a connection: connect, then reload the page. Everything on the bench also works from the list below.</p>}
       {state === "ready" && (
         <div className="bench-hint small">
           {item ? (

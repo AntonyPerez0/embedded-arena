@@ -48,7 +48,7 @@ function fake(script: Script) {
     send: (text) => void done.push(`${now}: send ${text}`),
     amps: (id) => script.amps?.(id, now) ?? 0,
     volts: (point) => script.volts?.(point, now),
-    readings: () => ({ leds: {}, values: script.values?.(now) ?? {}, supply: null, faults: script.faults?.(now) ?? [], meter: script.meter?.(now) ?? null }),
+    readings: () => ({ leds: {}, hardFault: false, values: script.values?.(now) ?? {}, supply: null, faults: script.faults?.(now) ?? [], meter: script.meter?.(now) ?? null }),
     get nanos() { return now * 1e6; },
     get schedule() { return script.schedule ?? []; },
     setBoard: (next) => void boards.push(next),

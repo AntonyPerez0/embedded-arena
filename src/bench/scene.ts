@@ -117,14 +117,14 @@ const PARKED = {
 };
 const PARKED_WAY: Record<keyof typeof PARKED, Vec> = { meter: [0.98, 0, -0.2], scope: [-0.1, 0, -0.99], supply: [0.1, 0, -0.99], logic: [-1, 0, 0] };
 
-/** Fetches what the scene is made of, and opens it in `container`. */
-export async function openScene(container: HTMLElement, events: SceneEvents): Promise<BenchScene> {
+/** Fetches what the scene is made of, for `new BenchScene`. */
+export async function loadSceneFiles() {
   const file = (name: string) => `${import.meta.env.BASE_URL}bench/${name}`;
   const texture = (name: string) => new TextureLoader().loadAsync(file(name));
   const [light, wood, woodNormal, woodSurface] = await Promise.all([
     new HDRLoader().loadAsync(file("studio.hdr")), texture("wood_diff.jpg"), texture("wood_nor_gl.jpg"), texture("wood_arm.jpg"), document.fonts.load('600 10px "Inter Variable"', "GP0"),
   ]);
-  return new BenchScene(container, events, { light, wood, woodNormal, woodSurface });
+  return { light, wood, woodNormal, woodSurface };
 }
 
 export class BenchScene {
