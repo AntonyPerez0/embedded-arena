@@ -22,14 +22,15 @@ export function drawScope(canvas: HTMLCanvasElement, frame: ScopeFrame | null, v
   const [dx, dy] = [width / DIVISIONS, height / ROWS];
   g.fillStyle = "#05090b";
   g.fillRect(0, 0, width, height);
-  g.lineWidth = 1;
+  // Wide enough to be seen on the instrument in the 3D view too, where the screen is small.
+  g.lineWidth = 2;
   for (let i = 0; i <= DIVISIONS; i++) {
-    g.strokeStyle = i === DIVISIONS / 2 ? "#50626a" : "#1f2b31";
-    g.strokeRect(Math.round(i * dx) + 0.5, -1, 0, height + 2);
+    g.strokeStyle = i === DIVISIONS / 2 ? "#93a8b0" : "#54666e";
+    g.strokeRect(Math.round(i * dx), -1, 0, height + 2);
   }
   for (let i = 0; i <= ROWS; i++) {
-    g.strokeStyle = i === ROWS / 2 ? "#50626a" : "#1f2b31";
-    g.strokeRect(-1, Math.round(i * dy) + 0.5, width + 2, 0);
+    g.strokeStyle = i === ROWS / 2 ? "#93a8b0" : "#54666e";
+    g.strokeRect(-1, Math.round(i * dy), width + 2, 0);
   }
   const y = (channel: number, volts: number) => height / 2 - (volts / view.volts[channel] + view.shift[channel]) * dy;
   frame?.channels.forEach((columns, channel) => {

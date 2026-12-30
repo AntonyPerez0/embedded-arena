@@ -723,6 +723,71 @@ const journeys = {
       assert.ok(most <= 5, `${id} got softer with the mat: a colour changed by ${most} of 255`);
     }
   },
+  async "bench 3D: clips throw soft grey shadows on the board, and the scope's grid can be seen"(page, url) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openBench(page, url);
+    await page.addStyleTag({ content: ".bench-hint { visibility: hidden; }" });
+    // All at once, so that the cables have little time to swing before they are brought to rest.
+    await page.evaluate(async () => {
+      await window.bench.board({
+        parts: [{ id: "r1", kind: "resistor", ohms: 330, at: ["e25", "e29"] }, { id: "led1", kind: "led", color: "red", at: ["d29", "d30"] }],
+        wires: [], leads: { "scope.1": "c25", "scope.ground": "c30", "supply.plus": "a25", "supply.minus": "a30" }, meter: "off", supply: { volts: 5, amps: 0.5, on: false }, room: { lux: 300, celsius: 21 },
+      });
+      await window.bench.settle();
+    });
+    await page.evaluate(() => window.bench.camera([55, 60, 100], [10, 8, 0], 28));
+    const at = (name) => page.evaluate((name) => window.bench.locate(name), name);
+    const [a25, a30, front, back] = [await at("a25"), await at("a30"), await at("bottom+25"), await at("bottom-25")];
+    // Along the bare white strip between the rail and the row numbers, right under the clips.
+    const strip = {};
+    for (let row = -5; row <= 8; row += 0.5) {
+      const point = (c) => back[c] + 1.6 * (back[c] - front[c]) + (row / 5) * (a30[c] - a25[c]);
+      strip[row] = { x: point("x"), y: point("y") };
+    }
+    const colors = Object.entries(await colorsAt(page, strip)).sort(([a], [b]) => a - b);
+    const said = colors.map(([row, color]) => `${row}: ${color}`).join("; ");
+    for (const [i, [row, color]] of colors.entries()) {
+      // The white plastic itself is up to 12 levels warmer in red than in blue, where nothing covers it.
+      assert.ok(Math.max(...color) - Math.min(...color) <= 16, `the board under the clips has a colour cast at ${row}: ${said}`);
+      if (i > 0) assert.ok(Math.abs(color[1] - colors[i - 1][1][1]) <= 18, `a shadow has a sharp edge at ${row}: ${said}`);
+    }
+    const greens = colors.map(([, color]) => color[1]);
+    assert.ok(Math.max(...greens) - Math.min(...greens) >= 12, `the clips throw no shadow: ${said}`);
+
+    // From close by and from the other side: between the holes at the feet of the clips, where the soft occlusion is strongest.
+    await page.evaluate(() => window.bench.camera([-40, 70, 60], [4, 8, 10], 10));
+    const feet = {};
+    for (const [from, to] of [["b29", "c30"], ["c29", "d30"]]) {
+      const [p, q] = [await at(from), await at(to)];
+      feet[from] = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    }
+    for (const [spot, color] of Object.entries(await colorsAt(page, feet))) {
+      assert.ok(Math.min(...color) > 150, `something covers the board at ${spot}: rgb(${color})`);
+      // 15 for warm white plastic, and 22 when only the cool light of the sky is dimmed.
+      assert.ok(Math.max(...color) - Math.min(...color) <= 18, `the board at the foot of a clip is brown at ${spot}: rgb(${color})`);
+    }
+
+    await page.evaluate(() => window.bench.camera([60, 190, 330], [20, 30, -40], 42));
+    const shot = (await page.locator("canvas").first().screenshot()).toString("base64");
+    /** How bright each pixel is on a line across the scope's screen, between two grid lines, and on a line down it. */
+    const lines = await page.evaluate(async (shot) => {
+      const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob());
+      const g = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+      g.drawImage(picture, 0, 0);
+      // From the middle of the picture, in parts of its height, which is what the camera's angle covers.
+      const bright = (x, y, wide, high) => {
+        const { data } = g.getImageData(Math.round(picture.width / 2 + x * picture.height), Math.round((0.5 + y) * picture.height), Math.round(wide * picture.height) || 1, Math.round(high * picture.height) || 1);
+        return Array.from({ length: data.length / 4 }, (_, i) => Math.max(data[4 * i], data[4 * i + 1], data[4 * i + 2]));
+      };
+      return { across: bright(-0.59, -0.262, 0.33, 0), down: bright(-0.551, -0.375, 0, 0.25) };
+    }, shot);
+    for (const [name, { atLeast }] of Object.entries({ across: { atLeast: 8 }, down: { atLeast: 6 } })) {
+      const line = lines[name];
+      const background = [...line].sort((a, b) => a - b)[Math.floor(line.length / 2)];
+      const found = line.filter((v, i) => v >= background + 25 && v >= (line[i - 1] ?? 0) && v > (line[i + 1] ?? 0)).length;
+      assert.ok(found >= atLeast, `${found} grid lines stand out from the screen ${name}: ${line}`);
+    }
+  },
   async "bench 3D: a graphics card that cannot draw into bright pictures shows the bench all the same"(page, url) {
     // Without these extensions the browser refuses to draw into a picture of half floats, as it does on some older phones.
     await page.addInitScript(() => {

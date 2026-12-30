@@ -2,7 +2,7 @@
 // Everything on a bench is lower than what hangs over it, so one picture of heights, taken from above, says how much sky each point sees.
 import {
   Color, HalfFloatType, LinearFilter, LinearMipmapNearestFilter, MeshStandardMaterial, OrthographicCamera, RedFormat,
-  Scene, ShaderChunk, ShaderMaterial, Vector3, WebGLRenderTarget, type WebGLRenderer,
+  Scene, ShaderChunk, ShaderMaterial, Vector3, WebGLRenderTarget, type Object3D, type WebGLRenderer,
 } from "three";
 
 /** The part of the bench, in mm, that the height picture covers. */
@@ -60,6 +60,7 @@ float benchSky(vec3 at, vec3 normal) {
 `;
 
 const GLOW = /* glsl */ `
+vec3 benchStudio = reflectedLight.directDiffuse;
 for (int i = 0; i < benchGlowCount; i++) {
   vec3 benchWay = (viewMatrix * vec4(benchGlowAt[i], 1.0)).xyz - geometryPosition;
   float benchFar = dot(benchWay, benchWay);
@@ -72,7 +73,12 @@ for (int i = 0; i < benchGlowCount; i++) {
 
 const SKY = /* glsl */ `
 float benchSeen = benchSky(vBenchAt, inverseTransformDirection(normal, viewMatrix));
-reflectedLight.indirectDiffuse *= benchSeen;
+// The sky is cooler than the window. To dim it alone would turn white plastic brown, so what it loses is taken from the studio's light as a whole. The glow of LEDs keeps its colour.
+vec3 benchGrey = vec3(0.2126, 0.7152, 0.0722);
+float benchSkyLight = dot(reflectedLight.indirectDiffuse, benchGrey);
+float benchKept = 1.0 - (1.0 - benchSeen) * benchSkyLight / max(benchSkyLight + dot(benchStudio, benchGrey), 0.0001);
+reflectedLight.directDiffuse += benchStudio * (benchKept - 1.0);
+reflectedLight.indirectDiffuse *= benchKept;
 reflectedLight.indirectSpecular *= (0.25 + 0.75 * benchSeen);
 #ifdef USE_CLEARCOAT
 clearcoatSpecularIndirect *= benchSeen;
@@ -104,6 +110,12 @@ export function onBench<M extends MeshStandardMaterial>(material: M): M {
       .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n${SKY}`);
   };
   return material;
+}
+
+/** Something that leans over the bench. From above it looks solid down to the ground, so it stays out of the height picture. Its shadow is that of the key light. */
+export function aloft<T extends Object3D>(thing: T): T {
+  thing.traverse((piece) => piece.layers.set(CLEAR_LAYER));
+  return thing;
 }
 
 export type Glow = { at: Vector3; color: Color };
