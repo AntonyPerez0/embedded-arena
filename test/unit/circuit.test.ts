@@ -140,7 +140,7 @@ describe("a board's circuit", () => {
     expect(rising).toEqual([...rising].sort((a, b) => a - b));
     expect(new Set(rising).size).toBe(4);
     expect(rising[1]).toBeGreaterThan(0.004);
-    expect(circuit.pinVolts(15)).toBeCloseTo(3.3 - 17 * 0.08 * Math.atanh(rising[3] / 0.08), 6);
+    expect(circuit.pinVolts(15)).toBeCloseTo(3.3 - 19 * 0.08 * Math.atanh(rising[3] / 0.08), 6);
     expect([...circuit.solution.leds]).toEqual([rising[3], 0]);
     circuit.drive(15, "up");
     expect(amps()).toBeGreaterThan(1e-5);
@@ -164,8 +164,8 @@ describe("a board's circuit", () => {
       return Number(/^Pin GP15 carries (\d+) mA/.exec(circuit.solution.faults[0])![1]);
     };
     const strengths = [2, 4, 8, 12] as const;
-    expect(strengths.map((mA) => short("GND", `high ${mA}`))).toEqual([18, 34, 59, 79]);
-    expect(strengths.map((mA) => short("3V3", `low ${mA}`))).toEqual([18, 34, 59, 79]);
+    expect(strengths.map((mA) => short("GND", `high ${mA}`))).toEqual([22, 34, 59, 78]);
+    expect(strengths.map((mA) => short("3V3", `low ${mA}`))).toEqual([22, 34, 59, 78]);
   });
 
   test("a pin straight into a transistor's base at 4 mA gives nearly all it can, and no more", () => {
@@ -183,7 +183,27 @@ describe("a board's circuit", () => {
       circuit.drive(15, `high ${mA}`);
       return (3.3 - circuit.pinVolts(15)) / circuit.solution.amps.get("r1")!;
     });
-    expect(ohms.map(Math.round)).toEqual([70, 40, 24, 17]);
+    expect(ohms.map(Math.round)).toEqual([55, 40, 24, 19]);
+  });
+
+  // RP2040 datasheet, Figure 172: the drop in V driving low and driving high. A load sized for the smaller drop must get less than the current,
+  // and one sized for the larger drop more.
+  test.each([
+    [2, 10, 0.45, 0.7], [2, 20, 1.05, 2.18],
+    [4, 10, 0.3, 0.45], [4, 20, 0.64, 1.03],
+    [8, 10, 0.18, 0.27], [8, 20, 0.38, 0.57],
+    [12, 10, 0.16, 0.23], [12, 20, 0.32, 0.47],
+  ] as const)("at the %i mA setting a pin drops at %i mA between %f and %f V, high or low", (strength, mA, least, most) => {
+    for (const [level, rail] of [["high", "GND"], ["low", "3V3"]] as const) {
+      const amps = (drop: number) => {
+        const load = addPart(emptyBoard(), { kind: "resistor", ohms: (3.3 - drop) / (mA / 1000) }, ["e25", "e29"]);
+        const circuit = new Circuit(wire(wire(load, "GP15", "a25"), "a29", rail));
+        circuit.drive(15, `${level} ${strength}`);
+        return Math.abs(circuit.solution.amps.get("r1")!) * 1000;
+      };
+      expect(amps(least)).toBeLessThan(mA);
+      expect(amps(most)).toBeGreaterThan(mA);
+    }
   });
 
   test("two pins that fight meet half way", () => {

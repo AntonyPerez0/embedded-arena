@@ -7,16 +7,20 @@ import { Transient } from "./transient.ts";
 export type Drive = "none" | "up" | "down" | `${"high" | "low"} ${2 | 4 | 8 | 12}`;
 
 /**
- * A GPIO's output at each drive strength: a resistance at small currents, levelling off at `amps`. The curves meant are the typical output
- * current against voltage ones at IOVDD 3.3 V in the RP2040 datasheet, "IO electrical characteristics". `ohms` is their slope near 0 V drop,
- * `amps` where they flatten out. These figures are estimates from memory of those curves and have not been checked against the document.
+ * A GPIO's output at each drive strength: a resistance at small currents, levelling off at `amps`. It follows the typical curves in the RP2040
+ * datasheet, Figure 172 (section 5.5.3.5, "Interpreting GPIO output voltage specifications"). One curve serves both directions, and lies
+ * between them. Voltage drop at the pin in V, driving high / driving low:
+ *    2 mA: 0.70 / 0.45 at 10 mA, 1.19 / 0.72 at 15 mA, 2.18 / 1.05 at 20 mA
+ *    4 mA: 0.45 / 0.30 at 10 mA, 1.03 / 0.64 at 20 mA, 1.45 / 0.84 at 25 mA
+ *    8 mA: 0.27 / 0.18 at 10 mA, 0.57 / 0.38 at 20 mA, 0.92 / 0.59 at 30 mA
+ *   12 mA: 0.23 / 0.16 at 10 mA, 0.47 / 0.32 at 20 mA, 0.75 / 0.49 at 30 mA
  * The datasheet's table guarantees at most 0.5 V of drop at the rated current, which all of them keep well within.
  */
 const OUTPUT: Record<string, { ohms: number; amps: number }> = {
-  2: { ohms: 70, amps: 0.018 },
+  2: { ohms: 55, amps: 0.022 },
   4: { ohms: 40, amps: 0.035 },
   8: { ohms: 24, amps: 0.06 },
-  12: { ohms: 17, amps: 0.08 },
+  12: { ohms: 19, amps: 0.08 },
 };
 const PULL_OHMS = 60e3;
 const CLOSED_OHMS = 0.05;
@@ -27,9 +31,9 @@ const DEAD_OHMS = 1000;
 /** The voltage of LED chips at 4 mA. The green one in an RGB LED is of the same kind as the blue one. */
 const LED_VOLTS: Record<LedColor | "bright green", number> = { red: 1.8, yellow: 1.95, green: 2.05, blue: 2.85, "bright green": 2.8 };
 /**
- * `ohms` sets how steeply the current of a 5 mm LED rises above its knee. It is fitted to the forward current against forward voltage curve of
- * Kingbright's 5 mm WP7113 series (red WP7113ID: about 2 V at 20 mA and 2.5 V at 50 mA, so some 15 ohm), used for every colour. Read from
- * memory of that curve, not checked against the document. A red one straight across 3.3 V then carries about 90 mA.
+ * `ohms` sets how steeply the current of a 5 mm LED rises above its knee, used for every colour. It is fitted to the forward current against
+ * forward voltage curve of a red HLMP-3301 (datasheet, Figure 2): about 2.1 V at 20 mA, 2.95 V at 60 mA and 3.55 V at 90 mA, so about 80 mA
+ * at 3.3 V. Vishay's TLHR5400 (datasheet, Fig. 4) gives about 120 mA there. A red one straight across 3.3 V here carries about 90 mA.
  */
 const LED = { thermal: 0.0517, ohms: 15 };
 const ledDiode = (a: number, b: number, color: keyof typeof LED_VOLTS): Element =>
