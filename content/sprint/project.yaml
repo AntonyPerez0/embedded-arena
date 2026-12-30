@@ -17,7 +17,7 @@ habits:
     good: true
     result: From the next sprint on, everything that comes back from the tester takes two slots less to repair, because the test shows at once whether the repair works.
     effect: { rework: 2 }
-  - text: Communicate better.
+  - text: Ask everybody to communicate better with each other, in the stand-up, in code reviews, and in the team chat.
     result: Everybody agrees, and nothing changes. Nobody knows what to do differently on Monday. An improvement needs a first step, somebody who does it, and a way to see that it helped.
   - text: Name the person who was slowest.
     result: The room goes quiet. In the next sprint everybody hides their problems for a while, and the whole team loses a day. A retrospective looks at how the work is done, not at who is to blame.
@@ -38,12 +38,12 @@ sprints:
         votes: { mara: 5, jonas: 5, priya: 8 }
         reason: "Priya: I have to test it below zero as well, and the fridge needs an hour for each step."
         criteria:
-          - text: The temperature is accurate.
+          - text: The box measures the temperature accurately enough for the vaccines, anywhere in the fridge.
             result: The word "accurate" is not a number. Priya cannot say whether 0.8 °C off is a pass or a fail.
           - text: From -20 °C to 50 °C, the reading is within 0.5 °C of the reference thermometer.
             good: true
             result: It names a range, a limit and what to compare with. Two people who test it come to the same answer.
-          - text: Use i2c_read_blocking on GP4 and GP5.
+          - text: Use i2c_read_blocking on GP4 and GP5 to read the sensor once a second.
             result: That says how to build it, not what the box must do. The code could do exactly this and still show a wrong temperature.
         review:
           prompt: Mara built this and asks you for a review. The sensor sends 12 bits in two's complement, in steps of 0.0625 °C, at the top of two bytes. Mara tried it at room temperature, and it was right.
@@ -71,9 +71,9 @@ sprints:
         votes: { mara: 3, jonas: 5, priya: 5 }
         reason: "Mara: I have a display driver from the last project. Jonas: it was for another chip, so I would not count on it."
         criteria:
-          - text: The display responds quickly.
+          - text: The display shows each new reading quickly, so that nobody has to wait in front of the box.
             result: Quickly for whom? Priya measures 1.8 seconds, and nobody can say whether that is good enough.
-          - text: The display is nice and easy to read.
+          - text: The display shows the reading in large, clear digits that are easy to read.
             result: Everybody reads this and thinks of something else. No test can fail on it.
           - text: The display shows the last reading with one decimal, at most 2 seconds after it was taken.
             good: true
@@ -89,17 +89,17 @@ sprints:
           - text: Every 10 seconds the box sends one line with the time and the temperature, such as "00:01:30 4.5".
             good: true
             result: The example leaves no doubt about the format. Priya can write a script that checks every line.
-          - text: The box logs all relevant data.
+          - text: The box sends all relevant data over the serial port at regular intervals, in a format that is easy to follow on a laptop.
             result: Nobody wrote down what is relevant. Priya expects the time, and the code does not send it.
-          - text: The serial port works.
+          - text: The serial port runs at 115200 baud, and an engineer can connect a laptop to it.
             result: It works if one letter comes out. That cannot be what was meant.
         defect:
           prompt: "Priya writes: \"The lines come, but after an hour the last one is 4 seconds late. Steps: start the box and a stopwatch, wait an hour, compare. It happened both times that I tried.\" What do you do?"
           options:
-            - text: Answer that 4 seconds in an hour do not matter.
+            - text: Answer that 4 seconds in an hour is within what a clock may drift, and close the report as not a defect.
               result: In a day it is a minute and a half, and the criterion says every 10 seconds. The story counts as done, and the defect is still in the product.
               effect: { ships: true }
-            - text: Wait 9.99 seconds instead of 10, and see whether it fits.
+            - text: Change the wait from 10 seconds to 9.99, run the box for another hour, and see whether the times fit.
               result: It fitted on this box and at this temperature, and not after the next change of the program. A number that was tried out hides the cause, so the cause had to be repaired after all.
               effect: { fix: 8 }
             - text: Repeat Priya's steps, write a test that fails, repair the cause, and see the test pass.
@@ -114,12 +114,12 @@ sprints:
         votes: { mara: 5, jonas: 13, priya: 8 }
         reason: "Jonas: flash is erased in blocks of 4 KB, and the power can go at the worst moment. I was bitten by this before."
         criteria:
-          - text: No data is ever lost.
+          - text: No reading is ever lost, whatever happens to the box or its battery on a delivery.
             result: Nobody can test "ever". A test needs a situation, such as power that goes during a write.
           - text: After a power cut at any moment, the box still has every reading of the last 24 hours but the newest.
             good: true
             result: It says what may be lost, which is one reading, and when. Priya can pull the plug a hundred times and count.
-          - text: The readings are stored in a ring buffer in flash.
+          - text: The readings are written to a ring buffer in flash, one page at a time, and the oldest block is erased when it is full.
             result: That is a design. It may be a good one, but it does not say what the pharmacist gets.
       - id: battery
         req: REQ-05
@@ -129,9 +129,9 @@ sprints:
         votes: { mara: 3, jonas: 3, priya: 3 }
         reason: "Everybody agrees. That happens too, and then nobody has to explain anything."
         criteria:
-          - text: The driver is warned in good time.
+          - text: The driver is warned on the display in good time before the battery runs out.
             result: How long is good time? The driver thinks of a day, and the code warns ten minutes before.
-          - text: The battery check uses the ADC.
+          - text: The firmware checks the battery with the ADC once a minute.
             result: That is how, not what. It passes with a warning that comes much too late.
           - text: Below 3.5 V, "Change battery" stands on the display within one minute.
             good: true
@@ -141,7 +141,7 @@ sprints:
         title: "Stand-up on day 3 of sprint 1"
         prompt: It is your turn. Since yesterday noon the display on your desk has not answered on the I2C bus, and you have already tried three things. What do you say?
         options:
-          - text: "All good. I am working on the display."
+          - text: "Yesterday I worked on the display, and today I will go on with it. It is taking a bit longer than I thought, but there is nothing that I need from anybody."
             result: Nobody can help with a problem that they do not hear about. You searched for two more days before Mara asked by chance.
             effect: { you: 6 }
           - text: "Yesterday I connected the display, but it does not answer. I am stuck. Mara, could you look at it with me after this? Until then I will measure the pull-ups."
@@ -154,13 +154,13 @@ sprints:
         title: "Stand-up on day 7 of sprint 1"
         prompt: Tomas, the product owner, asks how the sprint stands. Look at the board and the burndown before you answer.
         options:
-          - text: "It is about 70 percent done."
+          - text: "By my count about 70 percent of the work is done. We have been busy all week, everybody is working hard, and I expect the rest to follow."
             result: The seventh of ten days is over soon, and that is all the number says. Tomas told the customer that everything would come, and then had to call again.
             effect: { you: 1 }
           - text: "These cards are done, these are in progress, and this one may not make it. If it does not, which one matters least to you?"
             good: true
             result: Tomas heard it early enough to choose. Only finished cards count, and what may slip is named while something can still be done.
-          - text: "We will make it. We can work at the weekend."
+          - text: "We will make it. Some cards are behind, but the team can work this weekend and catch up, so you can promise the customer everything."
             result: Tired people make mistakes. The weekend gave a few hours, and the days after it took them back from everybody.
             effect: { team: 2 }
     lesson:
@@ -203,9 +203,9 @@ sprints:
           - text: Above 8 °C the alarm sounds within 60 seconds, and until the button is pressed.
             good: true
             result: A limit, a time and an end. All three can be tested.
-          - text: The alarm sounds when it is too warm.
+          - text: The alarm sounds loudly and promptly whenever the box gets too warm for the vaccines inside it.
             result: Too warm is 8 °C for these vaccines, but the story does not say so. Priya had to ask.
-          - text: The alarm is loud enough.
+          - text: The alarm is loud enough for the driver to hear it above other sounds.
             result: Loud enough beside a running engine, or in an office? A number in decibels at one metre would be a criterion.
         review:
           prompt: Jonas built this and asks you for a review. In the debug build the button silences the alarm. In the release build, with optimization, it sometimes sounds for ever.
@@ -235,9 +235,9 @@ sprints:
         votes: { mara: 3, jonas: 3, priya: 5 }
         reason: "Priya: with a door that opens and closes, there are many orders of events to try."
         criteria:
-          - text: A short opening of the door does not matter.
+          - text: A short opening of the door, to take out a vaccine or put one back, does not set off the alarm.
             result: Is short ten seconds or ten minutes? Priya tried three minutes, and the alarm came. Nobody knew whether that was right.
-          - text: The alarm uses a state machine.
+          - text: The alarm code is a state machine with the states cool, warm and alarm.
             result: Probably it will. But the nurse does not care, and a state machine can be wrong as well.
           - text: The alarm comes only after the temperature was above 8 °C for 2 minutes without a break.
             good: true
@@ -245,14 +245,14 @@ sprints:
         defect:
           prompt: "Priya writes: \"Once in about twenty tries, the alarm comes at once, without the 2 minutes. The door had been open a few times before. I do not have exact steps yet.\" What do you do?"
           options:
-            - text: Close the report, because it cannot be reproduced.
+            - text: Close the report as not reproducible, and ask Priya to open it again if she finds exact steps that always show it.
               result: It could be, with more patience. The defect stayed in the product, and the person who found it will think twice before the next report.
               effect: { ships: true }
             - text: Find the steps together with Priya, write a test that fails, repair the cause, and see the test pass.
               good: true
               result: When the door opened again before the box was read as cool, the code kept the start time of the opening before. The test now opens the door twice in a row. The repair took part of this sprint, and it is over.
               effect: { fix: 4 }
-            - text: Ship it now, and write the defect down for later.
+            - text: Ship the story now, write the defect down in the backlog, and look into it in a later sprint if it comes back.
               result: The story counts as done, and the burndown looks good. But the defect is in the product now, and somebody will meet it.
               effect: { ships: true }
             - text: Let the alarm wait ten seconds more, so that it happens less often.
@@ -266,12 +266,12 @@ sprints:
         votes: { mara: 5, jonas: 5, priya: 3 }
         reason: "Priya: testing it is quick, I compare two files. Mara: writing it is not, it must not disturb the measuring."
         criteria:
-          - text: The file can be opened in Excel.
+          - text: The pharmacist can plug the box into a computer by USB, save the last day as a file, and open that file in Excel without problems.
             result: It opened, with everything in one column. That was not what the pharmacist meant.
           - text: The box sends 24 hours of readings as CSV with a header line in less than 30 seconds, and misses no reading while it does.
             good: true
             result: Format, amount, time, and what must not happen meanwhile. The last part is the one that finds bugs.
-          - text: The export is user-friendly.
+          - text: The export is quick and user-friendly, so that a pharmacist can get the day's readings without any help or training.
             result: This is a wish. Ask the person what they do with the file, and write that down.
       - id: set-clock
         req: REQ-09
@@ -284,9 +284,9 @@ sprints:
           - text: After the command "time 2026-03-01 08:00:00" the next line carries that time, and a date that does not exist is refused.
             good: true
             result: It covers the good case with an example, and the bad case too. Many criteria forget the second.
-          - text: The clock is always right.
+          - text: The clock always shows the right date and time, also after leap days, power cuts and a change of battery.
             result: No clock is. How many seconds may it be off after a week?
-          - text: Setting the clock is supported.
+          - text: A service engineer can set the date and time of the clock over the serial port with a simple command whenever needed.
             result: Supported how, and for whom? One can neither pass nor fail this.
       - id: low-power
         req: REQ-10
@@ -296,9 +296,9 @@ sprints:
         votes: { mara: 8, jonas: 13, priya: 8 }
         reason: "Jonas: sleeping is easy. To wake up in time for the sensor, the button and USB is where the work is."
         criteria:
-          - text: The box uses as little power as possible.
+          - text: The box uses as little power as possible between readings, with the display, the sensor and USB switched off.
             result: As little as possible is never finished. There is always one more microampere.
-          - text: The processor sleeps between two readings.
+          - text: The processor goes into dormant mode between two readings and a timer wakes it.
             result: It can sleep and still empty the battery in two days, because the display stays on. That is a means, not the goal.
           - text: With one reading every 10 seconds and the display off, the average current is below 10 mA.
             good: true
@@ -311,17 +311,17 @@ sprints:
           - text: "Jonas, the alarm and your display code both want timer 2. Can we settle that right after this?"
             good: true
             result: It took one sentence, and five minutes afterwards. A stand-up is there to find exactly such collisions.
-          - text: Say nothing, and take the timer. Jonas will notice.
+          - text: Say nothing about it, take timer 2 for the alarm anyway, and let Jonas notice.
             result: Jonas did, after most of a day in the debugger, and then you both had to change your code.
             effect: { team: 1, you: 2 }
-          - text: Settle it now, in the stand-up, with a drawing on the whiteboard.
+          - text: Settle it now, in the stand-up, with drawings on the whiteboard until the whole team agrees.
             result: It was a good drawing. But everybody stood there for it, and only two of you needed it.
             effect: { team: 1 }
       - day: 5
         title: "A new wish on day 5 of sprint 2"
         prompt: "Tomas comes to the team: \"The customer visits next week and wants to see the highest and lowest temperature on the display. It is worth 3 points, Mara says. Can we put it in?\""
         options:
-          - text: "Yes, of course. We will manage somehow."
+          - text: "Yes, of course. It is only 3 points, so we add it to the sprint as it is and manage somehow."
             result: The burndown went up in the middle of the sprint, and the number of days did not. Something else will not be finished, and nobody decided what.
             effect: { adds: min-max }
           - text: "We can, if something that has not started goes out for it. The goal of the sprint stays."
@@ -346,9 +346,9 @@ sprints:
         - text: The integration test, which checks the modules together against the design.
           good: true
           result: The mistake is between the modules, so no test of one module alone can see it. It belongs to the level where the design says who sends what.
-        - text: A better unit test of the first module.
+        - text: A more thorough unit test of each module, with more values and edge cases.
           result: The first module does just what its own author meant. The mistake is between the two, and an integration test looks there.
-        - text: The acceptance test with the nurse.
+        - text: The acceptance test, in which the nurse uses the finished box in a real fridge.
           result: It would come to light there too, but very late. The integration test finds it as soon as the two modules meet.
 
   # ------------------------------------------------------------------ 3
@@ -365,12 +365,12 @@ sprints:
         votes: { mara: 2, jonas: 3, priya: 5 }
         reason: "Priya: I need a way to make it hang on purpose, or I cannot test it at all."
         criteria:
-          - text: The box never hangs.
+          - text: The box never hangs or freezes during a delivery, whatever the sensor, the buttons or the USB cable do.
             result: Nobody can promise that, and no test can show it. What counts is what happens when it does.
           - text: If the main loop stops, the box measures again within 5 seconds, and the log says that it started again.
             good: true
             result: It takes the hang as given and says what must follow. Priya can short the I2C lines and look at the clock.
-          - text: The hardware watchdog is switched on.
+          - text: The hardware watchdog is switched on with a timeout of one second and fed by the main loop.
             result: One can switch it on and still use it wrongly. You will see how in a moment.
         review:
           prompt: Mara built this and asks you for a review. If the program hangs, the watchdog should start the box again after a second.
@@ -413,9 +413,9 @@ sprints:
           - text: After calibration at 0 °C and 20 °C, the reading is within 0.2 °C at both, also after a restart.
             good: true
             result: The points, the limit and the restart are all there. The restart is what a hurried test forgets.
-          - text: Calibration improves the reading.
+          - text: After a calibration with ice water, the readings are clearly closer to the true temperature than before.
             result: By a hundredth of a degree? That would pass.
-          - text: The offset is stored in flash.
+          - text: The calibration offset is stored in the last block of flash and added to each reading.
             result: That is where it is, not what it does. A wrong offset can be stored as well.
         defect:
           prompt: "Priya writes: \"Box 7 shows 0.4 °C too much at 2 °C, but only after a restart. Steps: calibrate, switch off, switch on, wait a minute. It happens every time.\" The trial starts in a week. What do you do?"
@@ -424,10 +424,10 @@ sprints:
               good: true
               result: The offset was saved in tenths of a degree and read back in hundredths. Priya's steps became a test that now runs each night, so that this defect cannot come back unseen.
               effect: { fix: 4 }
-            - text: Subtract 0.4 °C on box 7.
+            - text: Add a line that subtracts 0.4 °C from every reading if the serial number is that of box 7.
               result: Box 7 was right, and box 3 was wrong the next day. The number was a symptom. The cause was looked for after all, and the special case had to go again.
               effect: { fix: 10 }
-            - text: Leave it as it is. 0.4 °C is not much, and the trial matters more.
+            - text: Leave the code as it is, note that box 7 reads 0.4 °C high, and repair it after the trial is over.
               result: REQ-01 allows 0.5 °C, but REQ-12 allows 0.2 °C. The box went to the customer against its own requirement, and the matrix shows it. If a limit is too strict, one changes the requirement, openly, with those who asked for it.
               effect: { ships: true }
       - id: protect
@@ -438,9 +438,9 @@ sprints:
         votes: { mara: 3, jonas: 3, priya: 2 }
         reason: "Priya: ten minutes with the box in a bag full of keys, and I know."
         criteria:
-          - text: The settings are secure.
+          - text: The alarm limits are secure, so that nobody can change them by accident or without permission.
             result: Against whom? A child, a thief and a pocket full of keys are three different stories.
-          - text: The settings have a password.
+          - text: The settings are protected by a four-digit password, which is entered with the button before a limit can be changed.
             result: It may be 0000, and shown on the display. The story is about accidents, and a password is only one answer.
           - text: A limit changes only after the button was held for 5 seconds, and each change is in the log with its time.
             good: true
@@ -453,12 +453,12 @@ sprints:
         votes: { mara: 13, jonas: 8, priya: 8 }
         reason: "Mara: if an update breaks off half way, the box is dead. That is the part that takes the time."
         criteria:
-          - text: The update is safe and reliable.
+          - text: A firmware update over USB is safe and reliable, and never leaves a broken box.
             result: Two good words, and no test. What must be true when the cable is pulled in the middle?
           - text: If the update stops at any point, the box starts with the old firmware and goes on measuring.
             good: true
             result: It describes the worst moment, which is what the design must survive.
-          - text: The box has a bootloader with two slots.
+          - text: The box has a bootloader with two slots in flash, and it writes each new image into the slot that is not running.
             result: This is a good design for it. But it is an answer, and the question should be written down first.
       - id: report
         req: REQ-15
@@ -468,19 +468,19 @@ sprints:
         votes: { mara: 3, jonas: 5, priya: 5 }
         reason: "Jonas: the numbers are there, but the box has to know when a delivery begins and ends."
         criteria:
-          - text: The report has all important information.
+          - text: The report gives all the important information about the temperature during the delivery, in a clear and complete form.
             result: Ask the pharmacist which three numbers they look at first. That is the criterion.
           - text: The report shows the lowest and highest temperature and the minutes above 8 °C, and they match the log.
             good: true
             result: Three numbers, and a source to compare them with.
-          - text: The report looks professional.
+          - text: The report looks professional, with a title, a table, a chart over time and page numbers.
             result: Taste is no criterion. A sketch that the pharmacist agreed to would be one.
     moments:
       - day: 4
         title: "Stand-up on day 4 of sprint 3"
         prompt: Priya is ill today and tomorrow, and cards wait in Test. It is your turn. What do you say?
         options:
-          - text: "I will finish my new code first. Testing is not my job."
+          - text: "I will finish my new code first and then start the next story. Testing is Priya's job, and the cards can wait in Test."
             result: The cards waited, and what waits is not done. The whole team missed a day in which it could have learned what does not work.
             effect: { team: 1 }
           - text: "I can test what I did not build myself. Let us start nothing new until Test is empty."
@@ -493,13 +493,13 @@ sprints:
         title: "Stand-up on day 8 of sprint 3"
         prompt: The trial starts on Monday. Tomas asks whether the team can skip the reviews for the last cards, to be faster.
         options:
-          - text: "Yes. We know what we are doing."
+          - text: "Yes. We are all experienced developers, so we can skip reviews until the trial and still know what we are doing."
             result: One of the last changes switched the log off, and nobody saw it for a day. The team searched for it together.
             effect: { team: 2 }
           - text: "The reviews stay. We can take out a story that the trial does not need."
             good: true
             result: You kept the quality and offered less scope. Tomas can decide about scope, because it is written on cards. Nobody could have decided about bugs that they do not know of.
-          - text: "Only if you take the blame."
+          - text: "We can skip them if you put in writing that you decided it and take the blame for every defect."
             result: It was meant as a joke, and it did not help. The talk about it took longer than a review.
             effect: { you: 2 }
     lesson:
@@ -517,9 +517,9 @@ sprints:
         A frequent plan is to work in sprints, and to collect the evidence for a formal release every few months. The team that writes the evidence each sprint has little left to do then. The one that puts it off has a sprint, or three, of only paper.
       prompt: Your team starts on a medical device. A colleague says "We are agile, so we do not write documents." What is right?
       options:
-        - text: The colleague is right. Agile and documents exclude each other.
+        - text: The colleague is right. Agile puts working software over documents, so a standard that asks for them rules it out.
           result: Agile teams value working software more than documents, but they do not throw away what is needed. Here the evidence is part of the product.
-        - text: Then the team cannot work in sprints.
+        - text: Then the team writes all the documents first and all the code afterwards, and cannot work in sprints.
           result: The standards ask for evidence, and not for one order of work. Many teams produce that evidence sprint by sprint.
         - text: The team can work in sprints, and the evidence that the standard asks for is part of what done means.
           good: true
@@ -537,7 +537,7 @@ extras:
       - text: The display shows the highest and lowest reading since the last reset, in turn.
         good: true
         result: One can test it.
-      - text: The display shows more.
+      - text: The display shows more useful information about how the temperature has changed.
         result: More of what?
-      - text: Add two variables.
+      - text: Add two variables for the highest and lowest reading to the loop.
         result: That is a design.

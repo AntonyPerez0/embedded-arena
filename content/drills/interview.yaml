@@ -3,12 +3,12 @@ drills:
   - id: what-volatile-does
     prompt: What does `volatile` promise?
     answer: Every read and write in the code really happens, in that order.
-    wrong: [Reads and writes cannot be interrupted., The variable is kept in a register for speed., Only one task at a time can use the variable.]
+    wrong: [Reads and writes cannot be broken off by an interrupt., "The variable is kept in a core register, so that each use of it is fast.", Only one task or handler at a time can read or write the variable.]
     why: "`volatile` is about the compiler: it may not leave out, repeat or reorder accesses to volatile objects. It says nothing about interrupts, so `count++` on a volatile variable can still lose an update."
   - id: const-volatile
     prompt: "A register is declared as `const volatile uint32_t`. Does that make sense?"
     answer: Yes. The program may not write it, and the hardware can change it.
-    wrong: ["No. A constant never changes, so the two contradict each other.", Yes. It is written once at start-up and then stays., "No. The compiler ignores `volatile` after `const`."]
+    wrong: ["No. A constant never changes, so the two words contradict each other.", "Yes. It is written once at start-up, and then it keeps that value.", No. The compiler ignores `volatile` on anything that is `const`.]
     why: "`const` is a promise that this code will not write. `volatile` says that the value can still change. A read-only status register is both."
   - id: struct-padding
     prompt: What does this print on the Pico?
@@ -106,95 +106,95 @@ drills:
   - id: isr-rules
     prompt: What belongs in an interrupt handler?
     answer: Take the data or set a flag, clear the cause, and return.
-    wrong: [Wait until the main loop has seen the event., Print a message so that the event can be traced., "All work for the event, so that nothing is left over."]
+    wrong: [Wait until the main loop has seen and handled the event., "Print a message with the time, so that each event can be traced later.", "Do all the work for the event, so that nothing is left for later."]
     why: While a handler runs, the main program and interrupts of the same or a lower priority wait. Long work, printing and waiting make everything else late. Leave the work to the main loop or a task.
   - id: polling-or-interrupt
     prompt: When is polling a better choice than an interrupt?
     answer: When events come often and at known times, and the loop looks often enough.
-    wrong: [When an event is rare and must be answered at once., When the processor should sleep between events., "Never, because an interrupt always costs less."]
+    wrong: ["When an event is rare and unpredictable, and it must be answered within microseconds.", "When the processor should sleep between events and wake for each one.", "Never, because an interrupt always costs less processor time than a loop that keeps looking."]
     why: Each interrupt costs time to enter and leave, and it can come at a bad moment. At a high, steady rate a poll is cheaper and easier to predict. Rare or urgent events, and sleeping, are what interrupts are for.
   - id: mutex-or-semaphore
     prompt: Two tasks share an I2C bus. Why take a **mutex** rather than a binary semaphore?
     answer: A mutex has an owner, and lends it the priority of a waiting task.
-    wrong: [A mutex can be given from an interrupt handler., A mutex lets both tasks in when they only read., "A semaphore cannot block a task, and a mutex can."]
+    wrong: [A mutex can be given from an interrupt handler to wake a task., A mutex lets both tasks in together when they only read the bus., "A semaphore cannot make a task block and wait, and a mutex can."]
     why: The owner's lent priority is called priority inheritance, and it limits priority inversion. A semaphore has no owner. It is for signals, such as from a handler to a task, and there a mutex must not be used.
   - id: priority-inversion
     prompt: What is priority inversion?
     answer: A high task waits for a lock that a low task holds, while a middle task keeps the low one from running.
-    wrong: [A low task gets a higher number than a high task by mistake., Two tasks of the same priority take turns after each tick., A high task never waits and starves all the others.]
+    wrong: ["A low task is given a higher priority number than a high task by mistake, so it runs first and the high one waits.", "Two tasks of the same priority take turns after each tick, so that both of them finish later.", "A high task never blocks or sleeps, so the tasks below it get no time and the locks that they hold are never freed."]
     why: In effect the middle task runs before the high one. This nearly ended the Mars Pathfinder mission in 1997. Mutexes with priority inheritance, and locks that are held only briefly, keep it short.
   - id: deadlock
     prompt: Task 1 takes lock A, then B. Task 2 takes lock B, then A. What is the usual cure?
     answer: All tasks take the locks in the same order.
-    wrong: [Give both tasks the same priority., Make the locks volatile., Use a larger stack for both tasks.]
+    wrong: ["Give both tasks the same priority level.", "Declare both locks `volatile`, so that each task sees them.", "Use a larger stack for both tasks, so that neither overflows."]
     why: Each task can hold one lock and wait for the other for ever. With one order for everyone, no circle of waiting can form. A time limit on the second lock helps to notice the mistake, but it does not remove it.
   - id: hard-real-time
     prompt: What makes a system **hard** real-time?
     answer: Missing one deadline counts as a failure.
-    wrong: [It answers within a microsecond., It runs an operating system with priorities., "It is always faster than its load, on average."]
+    wrong: [It answers every input within 1 µs., It runs a real-time operating system with task priorities., "It is always faster than its load needs, taken on average."]
     why: Real time is about being predictable, not about being fast. An airbag has milliseconds, and it must keep them each time. So you look at the worst case, and never at the average.
   - id: watchdog
     prompt: Where should a program feed its watchdog?
     answer: In one place, after checking that all important parts still make progress.
-    wrong: ["In a timer interrupt, so that it is never late.", "In every long loop, so that none of them can trip it.", "Once at start-up, before the main loop."]
+    wrong: ["In a timer interrupt that runs often, so that the feed is never too late, however busy the program is.", "In every loop that can take long, so that no slow part of the program can ever trip the watchdog.", "Once at start-up, just before the main loop, when the hardware is set up."]
     why: A timer interrupt often goes on while the main program is stuck, and then the watchdog sees nothing. It should be fed only when the system does its job, or it protects nothing.
   - id: why-no-heap
     prompt: Why do many embedded projects forbid `malloc` after start-up?
     answer: The heap can break up into pieces, and its time and success are hard to predict.
-    wrong: [The heap is lost when the power goes off., The heap is slower to read than the stack., A microcontroller has no RAM for a heap.]
+    wrong: ["All that is on the heap is lost as soon as the power of the board goes off.", "The heap is much slower to read and write than the stack, because it lies in another kind of memory.", "A microcontroller has too little RAM for a heap, so `malloc` returns NULL on each call after start-up."]
     why: "After weeks of taking and giving back, the free memory can be in pieces that are each too small. Then a request fails, in a device that nobody watches. Fixed buffers and pools show at build time what is needed."
   - id: stack-overflow
     prompt: A task crashes now and then in functions that look correct. How do you check for a **stack overflow**?
     answer: Fill the stack with a known pattern and look how much of it is left.
-    wrong: [Read the size of `.bss` in the map file., Declare the local variables as `volatile`., Count the calls of `malloc`.]
+    wrong: [Read the size of `.bss` in the map file and compare it with the RAM., "Declare the local variables as `volatile`, so that each write really reaches the stack.", "Count the calls of `malloc` and `free`, and look for a block that is never given back."]
     why: "The part of the pattern that was never overwritten is the reserve. FreeRTOS does this for you: `uxTaskGetStackHighWaterMark`, and `configCHECK_FOR_STACK_OVERFLOW`. The map file shows how large a stack is, not how much of it is used."
   - id: before-main
     prompt: What runs between reset and `main`?
     answer: Start-up code sets the stack pointer, copies `.data` to RAM and clears `.bss`.
-    wrong: ["Nothing. The core jumps straight to `main`.", The debugger loads the variables into RAM., The operating system creates the first task.]
+    wrong: [Nothing. The core jumps straight to `main` and runs your code at once., The debugger or programmer loads all the variables into RAM each time the power comes on., "The operating system starts its scheduler and creates a first task, which then calls `main`."]
     why: Variables with a start value are stored in flash and have to be copied to RAM. The others have to be 0. Until that is done, C code cannot rely on its global variables.
   - id: i2c-or-spi
     prompt: Eight slow sensors have to share as few pins as possible. I2C or SPI?
     answer: "I2C: two wires for all of them, because each chip has an address."
-    wrong: ["SPI: one wire for all of them, because it is faster.", "SPI: two wires for all of them, because it needs no clock.", "I2C: one wire for each chip, because it has no addresses."]
+    wrong: ["SPI: one wire for all of them, because it is fast enough for that.", "SPI: two wires for all of them, because it has a clock and so needs no chip select lines.", "I2C: one wire for each chip, because it has no addresses and needs a select line instead."]
     why: SPI needs a chip select line for each chip besides its three shared wires, so eleven pins here. It is much faster, and right for displays and memories. Check that the addresses of your I2C chips differ.
   - id: uart-mismatch
     prompt: Two devices talk over UART, and the text arrives as garbage, always in the same way. What do you check first?
     answer: That both use the same baud rate and frame format.
-    wrong: [That both have pull-up resistors on the line., That both use the same address., That the clock wire is connected.]
+    wrong: [That both data lines have pull-up resistors of the right size., That both devices have been given the same address on the line., That the clock wire between the two is connected.]
     why: UART has no clock wire, so each side has to know the length of a bit. If they differ by more than a few percent, the receiver samples the wrong bits. A missing common ground is the next suspect. Then the errors look random.
   - id: decoupling
     prompt: What is the 100 nF capacitor beside each chip's supply pin for?
     answer: It gives the chip short bursts of current that the long supply wire cannot deliver in time.
-    wrong: [It keeps the chip running when the power fails., It sets the frequency of the chip's clock., It limits the current that the chip can take.]
+    wrong: ["It keeps the chip running for several seconds when the supply fails, so that it can save its data.", "It sets the frequency of the chip's clock, together with the resistance of the supply wire.", "It limits the current that the chip can draw from the supply, so that a fault cannot burn it out."]
     why: Each time that thousands of transistors switch, the chip wants current within nanoseconds. A wire is a small coil and holds it back, so the voltage dips. The capacitor has to sit close to the pin to help.
   - id: open-input
     prompt: A button connects a pin to GND. Why does the pin need a pull-up?
     answer: Without it nothing sets the level while the button is open.
-    wrong: [Without it the button's contacts would bounce., Without it too much current would flow into the pin., Without it the pin could not become an output.]
+    wrong: [Without it the button's contacts would bounce on each press., Without it too much current would flow into the pin., Without it the pin could not be set up as an output.]
     why: An input takes almost no current, so a loose one drifts and picks up signals from around it. The pull-up makes it high until the button pulls it low. Bounce is another problem, and needs its own cure.
   - id: what-dma-is-for
     prompt: What do you gain when DMA moves the ADC's samples to memory?
     answer: The core is free for other work, and samples come at even times.
-    wrong: [The samples have more bits., The ADC no longer needs a clock., The program needs no buffer.]
+    wrong: ["Each sample has more bits, because the DMA averages them on the way.", "The ADC no longer needs a clock, as the DMA paces each sample.", "The program needs no buffer, because each sample is used as it arrives."]
     why: The DMA controller copies each sample when the ADC asks for it, whatever the core is doing. You get one interrupt for a whole buffer in place of one for each sample.
   - id: debounce
     prompt: How do you debounce a button in firmware?
     answer: Accept a new level only after it has stayed the same for some milliseconds.
-    wrong: [Read the pin twice in a row without a pause., Switch the pull-up off while the button is pressed., Declare the pin's variable as `volatile`.]
+    wrong: ["Read the pin twice in a row without a pause, and accept the level only if both reads agree.", "Switch the pin's pull-up off while the button is pressed, so that the contacts cannot bounce.", "Declare the pin's variable as `volatile`, so that every change is seen."]
     why: Contacts bounce for a few milliseconds. Two reads within a microsecond can both fall into the same bounce. Take a sample every 5 or 10 ms, or start a timer at each edge and look when it runs out.
   - id: rate-monotonic
     prompt: Three periodic tasks have deadlines equal to their periods. Which one gets the **highest** priority?
     answer: The one with the shortest period.
-    wrong: [The one with the longest running time., The one that matters most to the user., The one that was written first.]
+    wrong: [The one with the longest running time in each period., The one whose result matters most to the person who uses it., "The one that was written first."]
     why: This is rate-monotonic scheduling. For fixed priorities, if any order meets all the deadlines, this one does. How important a task is to people decides whether it is there, not where it stands.
   - id: hard-fault
     prompt: The program ends in the hard fault handler. What do you look at first?
     answer: The program counter that the core saved on the stack. It names the instruction that failed.
-    wrong: ["The last line of the source file, where the program ended.", "The size of the flash image, which may be too large.", The baud rate of the console.]
+    wrong: [The last line of the source file that the linker put into flash. It is where the program ran out of instructions., The size of the flash image in the map file. An image that is too large runs past the end of flash and faults there., "The baud rate of the console. A wrong rate can garble the report of the fault."]
     why: On an exception the core pushes eight registers to the stack, among them `pc` and `lr`. Look the address up with the debugger or `addr2line`. On this core, common causes are an unaligned access, a bad pointer and a jump to a wrong address.
   - id: fixed-point
     prompt: The Pico's core has no floating-point unit. What is a common way to calculate with fractions in a fast loop?
     answer: "Fixed point: integers that count in small steps, such as 1/65536."
-    wrong: [Text that holds the digits after the point., "Doubles, because they are more exact than floats.", "Rounding every number to a whole one first."]
+    wrong: ["Text: strings that keep the digits that come after the point.", "Doubles: the compiler's `double`, because it is more exact than `float` and as fast here.", "Whole numbers: round every value to an integer before the loop, then use integer maths."]
     why: Adding two fixed-point numbers is one instruction. A multiplication needs a shift after it, and room for the longer product. A `float` works too, but each operation is a call into a library and takes many times longer.

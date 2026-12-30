@@ -35,7 +35,7 @@ drills:
   - id: servo-pulse
     prompt: The signal line of a servo. Its arm follows the **length of the pulse**. How long is it?
     answer: 1.5 ms
-    wrong: [0.5 ms, 3 ms, 15 ms]
+    wrong: [0.15 ms, 3 ms, 15 ms]
     scope: { seconds: 0.0005, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "One pulse. It goes up in the middle of the screen and comes down 3 divisions later." }
     proof:
       measure: width
@@ -51,7 +51,7 @@ drills:
   - id: amplitude
     prompt: A signal behind a voltage divider. What is its **highest voltage**?
     answer: 1.65 V
-    wrong: [0.33 V, 1 V, 3.3 V]
+    wrong: [0.825 V, 1 V, 3.3 V]
     scope: { seconds: 0.0005, volts: [0.5, 1], shift: [-2, 0], level: 0.8, alt: "A square wave. Its low level is at the 0 volt mark, and its high level is 3.3 divisions above it." }
     proof:
       measure: high
@@ -82,7 +82,7 @@ drills:
   - id: bounce
     prompt: A button between a pin and GND, with a pull-up. A learner presses it **once**. What does the screen show?
     answer: The contacts bounce. A program that counts edges counts several presses.
-    wrong: ["The pull-up is missing, so the pin picks up noise.", The learner pressed the button several times., The button is broken and makes no lasting contact.]
+    wrong: ["The pull-up resistor is missing, so the open pin picks up noise from around it until it settles.", "The learner pressed the button several times in quick succession, and each press shows on its own.", "The button is broken and makes no lasting contact while it is held."]
     scope: { seconds: 0.0005, volts: [1, 1], shift: [-1.5, 0], level: 1.5, falling: true, alt: "The voltage is high, then jumps between low and high several times within a few divisions, and then stays low." }
     proof:
       bench: [button e40, wire blue GP14 a40, wire black GND j42, probe scope.1 GP14]
@@ -126,7 +126,7 @@ drills:
   - id: slow-rise
     prompt: A bus line that chips can only pull low. A resistor brings it back up. The program gets wrong bits. What is wrong?
     answer: The pull-up resistor is too large for the line's capacitance.
-    wrong: [The pull-up resistor is too small., Two chips pull the line low at the same time., The supply voltage is too low.]
+    wrong: [The pull-up resistor is too small for the pins to pull low., Two chips pull the line low at the same time and collide., The supply voltage is too low for the line to reach high.]
     scope: { seconds: 0.0002, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "The voltage falls at once, but each rise is a long curve that takes about 2 divisions to come near 3.3 volts." }
     proof:
       bench: [resistor 10000 e25 e29, ceramic 1e-8 d29 d31, wire red 3V3 a25, wire yellow GP15 a35, resistor 330 c35 c29, wire black GND a31, probe scope.1 b29]
@@ -140,7 +140,7 @@ drills:
   - id: glitch
     prompt: This signal should go up **once each millisecond**. An interrupt counts its rising edges. What does the count say?
     answer: Twice as many as it should, because of the narrow pulse in each period.
-    wrong: ["The right number, because the narrow pulse is too short to count.", Half as many as it should., "None, because the signal never reaches 3.3 V."]
+    wrong: ["The right number, because the narrow pulse in each period is too short for the pin to count it.", "Half as many as it should, because every other edge is missed.", "None, because the narrow pulse upsets the edge detector and the signal is ignored from then on."]
     scope: { seconds: 0.0002, volts: [1, 1], shift: [-1.5, 0], level: 1.5, alt: "A square wave that repeats every 5 divisions. While it is low there is one very narrow pulse up to the full voltage." }
     proof:
       bench: [probe scope.1 GP15]
@@ -154,7 +154,7 @@ drills:
   - id: coil-spike
     prompt: "A MOSFET switches a motor that runs from 5 V. This is the voltage at the MOSFET's drain when it **switches off**. What is missing?"
     answer: A diode across the motor, which gives its current a way round.
-    wrong: [A capacitor at the MOSFET's gate., A pull-down resistor at the gate., A supply with a higher current limit.]
+    wrong: ["A capacitor from the MOSFET's gate to GND, which makes it switch off more gently.", "A pull-down resistor at the gate, which holds the MOSFET off.", "A supply with a higher current limit, which can hold the voltage steady while the motor stops."]
     scope: { seconds: 0.0001, volts: [20, 1], shift: [-3, 0], level: 15, alt: "The voltage is near 0, then shoots up almost 3 divisions, far above the 5 volts of the supply, and falls back." }
     proof:
       bench: [mosfet e40, motor e45 e46, supply 5 1 a45 GND, wire yellow GP15 a40, wire black GND a42, wire blue a41 a46, probe scope.1 b46]
@@ -168,7 +168,7 @@ drills:
   - id: diode-drop
     prompt: Channel 1 is a pin of the Pico, and channel 2 is a point behind one part, with 10 kΩ from there to GND. Which part is it?
     answer: A diode. It conducts in one direction and keeps about 0.6 V for itself.
-    wrong: [A large resistor. It delays the edges., A transistor to GND. It inverts the signal., A capacitor to GND. It smooths the signal.]
+    wrong: [A large resistor in series. It delays the edges and takes some of the voltage on the way., A transistor to GND with a pull-up. It inverts the signal and gives a lower high level., A capacitor to GND. It smooths the signal and lowers its peaks.]
     scope: { seconds: 0.0005, volts: [1, 1], shift: [0.2, -3.6], level: 1.5, alt: "Two square waves that go up and down at the same moments. Channel 1 reaches 3.3 divisions above its 0 volt mark, channel 2 only about 2.7." }
     proof:
       bench: [diode 1N4148 e25 e29, resistor 10000 d29 d33, wire yellow GP15 a25, wire black GND a33, probe scope.1 b25, probe scope.2 b29]
@@ -217,7 +217,7 @@ drills:
   - id: inverter
     prompt: Channel 1 is a pin of the Pico, and channel 2 is a point behind one part. Which part, connected how?
     answer: A transistor to GND with a pull-up at its collector. It inverts the signal.
-    wrong: [A resistor and a capacitor. They delay the signal., A diode. It lets only one direction through., A voltage divider. It makes the signal smaller.]
+    wrong: [A resistor in series and a capacitor to GND. They delay the signal by half of one of its periods., "A diode in series. It lets through only the low half of each period.", A voltage divider of two resistors to GND. It makes the signal smaller and turns its levels around.]
     scope: { seconds: 0.0005, volts: [1, 1], shift: [0.2, -3.6], level: 1.5, alt: "Two square waves of the same height. Whenever channel 1 is high, channel 2 is low, and the other way round." }
     proof:
       bench: [npn e40, wire black GND a40, resistor 10000 c33 c41, wire yellow GP15 a33, resistor 1000 c42 c46, wire red 3V3 a46, probe scope.1 b33, probe scope.2 b42]
