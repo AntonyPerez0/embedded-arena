@@ -6,7 +6,7 @@ import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { parse } from "yaml";
-import { CONTACT_EMAIL, REPO_URL } from "../src/lib/page-titles.js";
+import { CONTACT_EMAIL, REPO_URL, SITE_URL } from "../src/lib/page-titles.js";
 import { AGREEMENT_KEY, TERMS_VERSION } from "../src/state/agreement.ts";
 import { serve, withSite } from "./serve.mjs";
 
@@ -222,8 +222,13 @@ const journeys = {
     assert.ok(linked.size > 150, `only ${linked.size} links were found`);
     for (const path of [...linked, ...KINDS.filter((kind) => kind !== "nowhere/")]) assert.equal(read(`${path}index.html`), read("index.html"), path);
     assert.equal(read("404.html"), read("index.html"));
-    // The copies are not part of what the first visit downloads.
-    assert.doesNotMatch(read("sw.js").split("\n", 2).join(), /\/index\.html"|"404\.html"/);
+    // Search engines hear of the same pages, at the site's own domain.
+    const listed = [...read("sitemap.xml").matchAll(/<loc>([^<]*)<\/loc>/g)].map(([, address]) => address);
+    for (const path of ["", ...linked]) assert.ok(listed.includes(`${SITE_URL}/${path}`), `the sitemap lacks /${path}`);
+    for (const address of listed) assert.equal(read(`${address.slice(SITE_URL.length + 1)}index.html`), read("index.html"), address);
+    assert.match(read("robots.txt"), new RegExp(`^Sitemap: ${SITE_URL}/sitemap\\.xml$`, "m"));
+    // The copies and the files for search engines are not part of what the first visit downloads.
+    assert.doesNotMatch(read("sw.js").split("\n", 2).join(), /\/index\.html"|"404\.html"|"sitemap\.xml"|"robots\.txt"/);
   },
   async "home: it leads to every part of the site, and needs little code"(page, url) {
     const code = [];

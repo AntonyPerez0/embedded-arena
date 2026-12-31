@@ -1,5 +1,5 @@
-# Tests every change to main, then publishes it at https://<owner>.github.io/<repository>/.
-# Needs one setting once: Settings > Pages > Source: GitHub Actions.
+# Tests every change to main, then publishes it at https://embeddedarena.com/.
+# Needs two settings once, in Settings > Pages: Source: GitHub Actions, and the custom domain. A CNAME file has no effect here.
 name: Test and publish
 
 on:
@@ -17,9 +17,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The site's folder at its address. For a domain of its own, set this to "/", and change "Hosting" in src/pages/terms.md if another
-  # service delivers the site.
-  BASE_PATH: /${{ github.event.repository.name }}/
+  # The site's folder at its address: the root of its own domain. If another service hosts or delivers the site, change "Hosting" in
+  # src/pages/terms.md.
+  BASE_PATH: /
 
 jobs:
   test:

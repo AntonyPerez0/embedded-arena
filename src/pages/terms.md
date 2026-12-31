@@ -90,7 +90,7 @@ The site's own files and the compiler are kept in the browser's cache, so they w
 
 **What you choose to share.** The progress file that you can export on the Profile page holds the same progress, the pasted job ad included, but not your answer to these terms. Anyone who has the file can read it, so be careful whom you give it to.
 
-**Hosting.** The site is hosted on GitHub Pages. As with any website, GitHub receives your IP address and your browser's name and version when it loads a page, and uses them to deliver and protect the site: see [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+**Hosting.** The site is hosted on GitHub Pages and delivered through Cloudflare. As with any website, these services receive your IP address and your browser's name and version when it loads a page, and use them to deliver and protect the site: see [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [Cloudflare's privacy statement](https://www.cloudflare.com/privacypolicy/).
 
 **Report a problem.** This link opens a new issue on GitHub. The site fills nothing in. What you submit there is public.
 
