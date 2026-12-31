@@ -3,6 +3,7 @@
 // A new kind of page (`routes` in src/App.tsx) needs a line here. The journey "addresses" in scripts/e2e.mjs fails without it.
 import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "yaml";
+import { SITE_URL } from "../src/lib/page-titles.js";
 
 const content = new URL("../content/", import.meta.url);
 /** The ids in one list, such as `steps`, of all the files in a folder of content/. */
@@ -21,3 +22,14 @@ export const addresses = () => [
   ...ids("projects/", "milestones").map((id) => `projects/${id}`),
   ...ids("office/", "tasks").map((id) => `office/${id}`),
 ].map((path) => `${path}/`);
+
+/** What search engines read: every page of the site, and that they may read them all. vite.config.ts writes both into the build. */
+export const searchFiles = () => ({
+  "sitemap.xml": [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...["", ...addresses()].map((path) => `  <url><loc>${SITE_URL}/${path}</loc></url>`),
+    "</urlset>\n",
+  ].join("\n"),
+  "robots.txt": `User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`,
+});

@@ -36,8 +36,8 @@ Vite, React 19 and TypeScript in strict mode. three.js for the Bench, used direc
 | `public/toolchain/` | Not in git. `scripts/copy-toolchain.mjs` fills it for the site at install. |
 | `public/bench/` | The studio light (HDR) and wood textures, CC0 from Poly Haven. |
 | `public/home/` | The home page's picture, taken of the Bench with `npm run shot`. Take it again when the Bench looks different. |
-| `.github/workflows/deploy.yml`, `scripts/addresses.mjs` | Tests each change to `main` and publishes it on GitHub Pages at https://embeddedarena.com, in the folder `BASE_PATH`, which is the root. That host only answers for files that exist, so the build puts a copy of `index.html` at the address of every page and in `404.html`. |
-| `src/lib/page-titles.js` | The site's name, the author's address and the repository, for all pages. |
+| `.github/workflows/deploy.yml`, `scripts/addresses.mjs` | Tests each change to `main` and publishes it on GitHub Pages at https://embeddedarena.com, in the folder `BASE_PATH`, which is the root. That host only answers for files that exist, so the build puts a copy of `index.html` at the address of every page and in `404.html`. The same list of addresses makes `sitemap.xml`, and `robots.txt` names it for search engines. |
+| `src/lib/page-titles.js` | The site's name and web address, the author's address and the repository, for all pages. |
 | `src/App.tsx` | The routes and the shell. `src/state/store.ts` is the saved progress, and `backup.ts` puts it into a file and back. |
 
 The simulated board runs at 24 MHz, not the Pico's usual 125, so that a browser can keep up with real time. `clock_get_hz(clk_sys)` tells the truth about it.

@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 import { parse } from "yaml";
 import type { Plugin } from "vite";
-import { addresses } from "./scripts/addresses.mjs";
+import { addresses, searchFiles } from "./scripts/addresses.mjs";
 import { licenseFiles } from "./scripts/licenses.mjs";
 
 /** The course files in content/ become modules that hold their data. */
@@ -20,6 +20,16 @@ const licenses: Plugin = {
   apply: "build",
   generateBundle() {
     for (const [fileName, source] of Object.entries(licenseFiles())) this.emitFile({ type: "asset", fileName, source });
+  },
+};
+
+/** Publishes sitemap.xml and robots.txt. */
+const SEARCH = searchFiles();
+const search: Plugin = {
+  name: "search",
+  apply: "build",
+  generateBundle() {
+    for (const [fileName, source] of Object.entries(SEARCH)) this.emitFile({ type: "asset", fileName, source });
   },
 };
 
@@ -46,7 +56,7 @@ const offline: Plugin = {
     for (const entry of readdirSync(dir!, { recursive: true, withFileTypes: true })) {
       const file = join(entry.parentPath, entry.name);
       const path = relative(dir!, file).split(sep).join("/");
-      if (!entry.isFile() || path.startsWith("toolchain/") || path === "sw.js" || COPIES.has(path)) continue;
+      if (!entry.isFile() || path.startsWith("toolchain/") || path === "sw.js" || path in SEARCH || COPIES.has(path)) continue;
       const isLater = path.startsWith("bench/") || path.startsWith("licenses/") || /^assets\/scene-[^/]+\.js$/.test(path);
       lists[isLater ? "LATER" : "FIRST"][path] = createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 12);
     }
@@ -56,7 +66,7 @@ const offline: Plugin = {
 
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/",
-  plugins: [react(), yaml, licenses, copies, offline],
+  plugins: [react(), yaml, licenses, search, copies, offline],
   worker: { format: "es" },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
   test: {
