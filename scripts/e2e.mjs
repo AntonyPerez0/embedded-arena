@@ -18,6 +18,13 @@ async function accessible(page, where) {
   assert.deepEqual(violations.map((v) => `${where}: ${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`), []);
 }
 
+/** A browser of its own. All its pages wait long enough for the Bench to open in software on a busy machine. */
+async function newContext(browser, options) {
+  const context = await browser.newContext(options);
+  context.setDefaultTimeout(90_000);
+  return context;
+}
+
 /** Opens the Bench and waits until its 3D view stands. */
 async function openBench(page, url) {
   await page.goto(`${url}/bench/`);
@@ -99,7 +106,7 @@ async function touch(page, label, point) {
 /** Waits until the text of an element fits a pattern. */
 async function shows(page, selector, pattern) {
   try {
-    await page.waitForFunction(([selector, source]) => new RegExp(source).test(document.querySelector(selector)?.textContent ?? ""), [selector, pattern.source], { timeout: 30_000 });
+    await page.waitForFunction(([selector, source]) => new RegExp(source).test(document.querySelector(selector)?.textContent ?? ""), [selector, pattern.source]);
   } catch {
     throw new Error(`${selector} says "${await page.locator(selector).first().textContent({ timeout: 1000 }).catch(() => "nothing")}", not ${pattern}`);
   }
@@ -330,7 +337,7 @@ const journeys = {
     assert.match(download.suggestedFilename(), /^embedded-arena-\d{4}-\d\d-\d\d\.json$/);
     const buffer = readFileSync(await download.path());
 
-    const context = await page.context().browser().newContext({ viewport: { width: 360, height: 740 }, colorScheme: "dark" });
+    const context = await newContext(page.context().browser(), { viewport: { width: 360, height: 740 }, colorScheme: "dark" });
     const other = await context.newPage();
     await other.goto(`${url}/profile/`);
     await other.getByText("0 of 128 steps done").waitFor();
@@ -405,7 +412,7 @@ const journeys = {
     problems.splice(0, problems.length, ...others);
   },
   async "phone: look at the Bench, tap a part and a button, and wire from the panel"(desk, url, problems) {
-    const context = await desk.context().browser().newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, colorScheme: "dark" });
+    const context = await newContext(desk.context().browser(), { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, colorScheme: "dark" });
     const page = await context.newPage();
     page.on("pageerror", (e) => problems.push(e.message));
     await openBench(page, url);
@@ -1215,7 +1222,8 @@ int main(void) {
         assert.ok(await screen.evaluate((canvas) => {
           const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
           let lit = 0;
-          for (let i = 0; i < data.length; i += 4) if (data[i] === 255 && data[i + 1] === 216 && data[i + 2] === 77) lit++;
+          // The yellow of the trace, #ffd84d. Machines round it differently: on GitHub's most of it is #fed84d.
+          for (let i = 0; i < data.length; i += 4) if ([255, 216, 77].every((v, k) => Math.abs(data[i + k] - v) <= 4)) lit++;
           // The arrows at the edges alone are 84, and the shortest trace of any scope drill makes it 806.
           return lit > 500;
         }), "no trace on the screen");
@@ -1724,18 +1732,17 @@ int main(void) {
 
 const only = process.argv[2];
 const run = Object.entries(journeys).filter(([name]) => !only || name.includes(only));
-/** So many journeys at a time. Each one has a page of its own, and the software renderer takes a core or two. */
-const HANDS = Math.max(1, Math.floor(availableParallelism() / 2));
+/** So many journeys at a time. Each one has a page of its own, and the software renderer takes a core or two. GitHub's machines are too slow for two. */
+const HANDS = process.env.CI ? 1 : Math.max(1, Math.floor(availableParallelism() / 2));
 let passed = 0;
 await withSite(async (url, browser) => {
   const waiting = [...run];
   const walk = async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const [name, journey] = next;
-      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
+      const context = await newContext(browser, { viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
       if (!name.startsWith("agreement")) await context.addInitScript(([key, answer]) => localStorage.setItem(key, answer), [AGREEMENT_KEY, JSON.stringify(ACCEPTED)]);
       const page = await context.newPage();
-      page.setDefaultTimeout(30_000);
       const problems = [];
       page.on("pageerror", (e) => problems.push(e.message));
       page.on("console", (m) => m.type() === "error" && !m.text().startsWith("THREE.WebGLRenderer: ") && problems.push(m.text()));
