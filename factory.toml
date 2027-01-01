@@ -43,7 +43,7 @@ timeout = 1500
 # Drives the built site in Chromium, with axe.
 [[check]]
 name = "e2e"
-run = "npm run test:e2e"
+run = "sh scripts/factory-e2e.sh"
 work = '(\d+) journeys passed'
 min_work = 2
 timeout = 1200
